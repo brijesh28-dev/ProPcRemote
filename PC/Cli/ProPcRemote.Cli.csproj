@@ -23,6 +23,7 @@
     <Compile Include="..\Backend\PairingService.cs" Link="Backend\PairingService.cs" />
     <Compile Include="..\Backend\QrMatrixGenerator.cs" Link="Backend\QrMatrixGenerator.cs" />
     <Compile Include="..\Backend\SystemControllers.cs" Link="Backend\SystemControllers.cs" />
+    <Compile Include="..\Backend\TransferManager.cs" Link="Backend\TransferManager.cs" />
   </ItemGroup>
 
 </Project>
