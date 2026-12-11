@@ -10,6 +10,8 @@ class FilesHeader extends StatelessWidget {
   final bool isMultiSelect;
   final int selectedCount;
   final int activeTransferCount;
+  final bool hasActiveTransfers;
+  final String liveSpeedLabel;
   final VoidCallback onCancelMultiSelect;
   final VoidCallback onSelectAll;
   final VoidCallback onDeleteSelected;
@@ -26,8 +28,10 @@ class FilesHeader extends StatelessWidget {
     required this.searchQuery,
     required this.onSearchChanged,
     required this.isMultiSelect,
-    required this.selectedCount,
+    this.selectedCount = 0,
     this.activeTransferCount = 0,
+    this.hasActiveTransfers = false,
+    this.liveSpeedLabel = '',
     required this.onCancelMultiSelect,
     required this.onSelectAll,
     required this.onDeleteSelected,
@@ -185,17 +189,70 @@ class FilesHeader extends StatelessWidget {
               children: [
                 _buildTab(context, FilesTab.pc, 'PC Drives'),
                 _buildTab(context, FilesTab.phone, 'Phone Saved'),
-                _buildTab(
-                  context,
-                  FilesTab.transfers,
-                  activeTransferCount > 0
-                      ? 'Transfers ($activeTransferCount)'
-                      : 'Transfers',
-                ),
+                _buildTransfersTab(context),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTransfersTab(BuildContext context) {
+    final p = context.palette;
+    final isSelected = currentTab == FilesTab.transfers;
+    final baseLabel = activeTransferCount > 0
+        ? 'Transfers ($activeTransferCount)'
+        : 'Transfers';
+    final label = hasActiveTransfers &&
+            liveSpeedLabel.isNotEmpty &&
+            liveSpeedLabel != '0 B/s'
+        ? '$baseLabel · $liveSpeedLabel'
+        : baseLabel;
+
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => onTabChanged(FilesTab.transfers),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          decoration: BoxDecoration(
+            color: isSelected ? p.surfaceInset : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasActiveTransfers) ...[
+                Container(
+                  key: const ValueKey('transfers_tab_live_dot'),
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFF3B30),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isSelected ? p.primary : p.textMuted,
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

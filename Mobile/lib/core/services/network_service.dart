@@ -394,6 +394,9 @@ class NetworkService extends Notifier<NetworkState> {
       }
 
       socket.encoding = utf8;
+      try {
+        socket.setOption(SocketOption.tcpNoDelay, true);
+      } catch (_) {}
       _tcpSocket = socket;
       _lastRxAt = ref.read(clockProvider).now();
 

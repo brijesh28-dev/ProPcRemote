@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +18,7 @@ import 'package:remote_app/presentation/touchpad/touchpad_viewmodel.dart';
 class _FakeNetworkService extends NetworkService {
   final List<String> sentPayloads = [];
   NetworkState initial = const NetworkState();
+  Future<String?> Function(String query)? onSendQuery;
 
   @override
   NetworkState build() => initial;
@@ -31,6 +35,7 @@ class _FakeNetworkService extends NetworkService {
   @override
   Future<String?> sendQuery(String query, {Duration timeout = const Duration(seconds: 8)}) async {
     sentPayloads.add('QUERY:$query');
+    if (onSendQuery != null) return onSendQuery!(query);
     return null;
   }
 }
@@ -186,5 +191,72 @@ void main() {
     final filtered = container.read(filesViewModelProvider).filteredFiles;
     expect(filtered.length, 1);
     expect(filtered.first.name, 'Report.pdf');
+  });
+
+  test('FilesViewModel pipelines multi-chunk download, preserves ordered bytes, and tracks live + peak speed', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetworkService();
+
+    // 2.5 MB deterministic payload (spans >2 1MB pipelined chunks)
+    final sourceBytes = Uint8List.fromList(
+      List<int>.generate(2560 * 1024, (i) => (i * 31 + 7) & 0xFF),
+    );
+    final tempDir = await Directory.systemTemp.createTemp('propc_dl_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    var maxConcurrent = 0;
+    var currentConcurrent = 0;
+
+    fakeNet.onSendQuery = (query) async {
+      if (query.startsWith('FILE:GETCHUNK:')) {
+        currentConcurrent++;
+        if (currentConcurrent > maxConcurrent) maxConcurrent = currentConcurrent;
+        final spec = query.substring('FILE:GETCHUNK:'.length).split('|');
+        final off = int.parse(spec[1]);
+        final len = int.parse(spec[2]);
+        // Simulate out-of-order network completion (chunk 0 takes longer than chunk 1)
+        await Future<void>.delayed(Duration(milliseconds: off == 0 ? 25 : 8));
+        currentConcurrent--;
+        final slice = sourceBytes.sublist(off, (off + len).clamp(0, sourceBytes.length));
+        return base64Encode(slice);
+      }
+      return null;
+    };
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final vm = container.read(filesViewModelProvider.notifier);
+    vm.setDownloadsDirOverrideForTest(tempDir);
+
+    final savedPath = await vm.downloadPcFile(
+      MockFile(
+        id: r'C:\big.bin',
+        name: 'big.bin',
+        type: FileType.archive,
+        size: '2.5 MB',
+        sizeBytes: sourceBytes.length,
+        modified: '2026-12-11',
+        path: r'C:\big.bin',
+      ),
+    );
+
+    expect(savedPath, isNotNull);
+    final written = await File(savedPath!).readAsBytes();
+    expect(written, orderedEquals(sourceBytes));
+    expect(maxConcurrent, greaterThan(1));
+
+    final state = container.read(filesViewModelProvider);
+    expect(state.hasActiveTransfers, isFalse);
+    expect(state.transfers.first.state, TransferState.completed);
+    expect(state.transfers.first.peakBytesPerSec, greaterThan(0));
+    expect(state.transfers.first.peakSpeed, contains('/s'));
   });
 }

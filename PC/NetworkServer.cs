@@ -278,6 +278,8 @@ namespace ProPcRemote
                         continue;
                     }
                     client.NoDelay = true;
+                    client.SendBufferSize = 262144;
+                    client.ReceiveBufferSize = 262144;
                     try
                     {
                         client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);

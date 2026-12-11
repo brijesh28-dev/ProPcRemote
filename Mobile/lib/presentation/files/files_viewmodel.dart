@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -67,6 +68,9 @@ class MockTransfer {
   final int totalBytes;
   final double progress;
   final String speed;
+  final double bytesPerSec;
+  final double peakBytesPerSec;
+  final String peakSpeed;
   final TransferState state;
   final String? savedPath;
   final String? errorMessage;
@@ -79,6 +83,9 @@ class MockTransfer {
     this.totalBytes = 0,
     this.progress = 0.0,
     this.speed = '0 MB/s',
+    this.bytesPerSec = 0.0,
+    this.peakBytesPerSec = 0.0,
+    this.peakSpeed = '0 B/s',
     this.state = TransferState.queued,
     this.savedPath,
     this.errorMessage,
@@ -87,6 +94,9 @@ class MockTransfer {
   MockTransfer copyWith({
     double? progress,
     String? speed,
+    double? bytesPerSec,
+    double? peakBytesPerSec,
+    String? peakSpeed,
     TransferState? state,
     String? savedPath,
     String? errorMessage,
@@ -99,6 +109,9 @@ class MockTransfer {
       totalBytes: totalBytes,
       progress: progress ?? this.progress,
       speed: speed ?? this.speed,
+      bytesPerSec: bytesPerSec ?? this.bytesPerSec,
+      peakBytesPerSec: peakBytesPerSec ?? this.peakBytesPerSec,
+      peakSpeed: peakSpeed ?? this.peakSpeed,
       state: state ?? this.state,
       savedPath: savedPath ?? this.savedPath,
       errorMessage: errorMessage ?? this.errorMessage,
@@ -147,6 +160,45 @@ class FilesState {
     return source.where((f) => f.name.toLowerCase().contains(q)).toList(growable: false);
   }
 
+  bool get hasActiveTransfers => transfers.any(
+        (t) =>
+            t.state == TransferState.transferring ||
+            t.state == TransferState.queued,
+      );
+
+  int get activeTransferCount => transfers
+      .where(
+        (t) =>
+            t.state == TransferState.transferring ||
+            t.state == TransferState.queued ||
+            t.state == TransferState.paused,
+      )
+      .length;
+
+  double get activeSpeedBytesPerSec => transfers
+      .where((t) => t.state == TransferState.transferring)
+      .fold<double>(0.0, (sum, t) => sum + t.bytesPerSec);
+
+  double get maxAchievedSpeedBytesPerSec => transfers.fold<double>(
+        0.0,
+        (best, t) => t.peakBytesPerSec > best ? t.peakBytesPerSec : best,
+      );
+
+  String get liveSpeedLabel => formatSpeed(activeSpeedBytesPerSec);
+
+  String get maxSpeedLabel => formatSpeed(maxAchievedSpeedBytesPerSec);
+
+  static String formatSpeed(double bytesPerSec) {
+    if (bytesPerSec <= 0) return '0 B/s';
+    if (bytesPerSec >= 1024 * 1024) {
+      return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+    }
+    if (bytesPerSec >= 1024) {
+      return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+    }
+    return '${bytesPerSec.toStringAsFixed(0)} B/s';
+  }
+
   FilesState copyWith({
     FilesTab? currentTab,
     bool? isConnected,
@@ -184,9 +236,19 @@ class FilesState {
 
 class FilesViewModel extends Notifier<FilesState> {
   static const _favPrefKey = 'files_favorite_paths';
-  static const int _chunkSize = 256 * 1024;
+  static const int _chunkSize = 1024 * 1024;
+  static const int _pipelineDepth = 4;
   final Set<String> _cancelledTransfers = {};
   final Set<String> _pausedTransfers = {};
+  Directory? _downloadsDirOverride;
+
+  @visibleForTesting
+  void setDownloadsDirOverrideForTest(Directory dir) =>
+      _downloadsDirOverride = dir;
+
+  @visibleForTesting
+  void seedTransfersForTest(List<MockTransfer> list) =>
+      state = state.copyWith(transfers: list);
 
   @override
   FilesState build() {
@@ -360,6 +422,7 @@ class FilesViewModel extends Notifier<FilesState> {
   }
 
   Future<Directory> _resolveLocalDownloadsDir() async {
+    if (_downloadsDirOverride != null) return _downloadsDirOverride!;
     try {
       final dl = await getDownloadsDirectory();
       if (dl != null) {
@@ -517,7 +580,16 @@ class FilesViewModel extends Notifier<FilesState> {
     state = state.copyWith(currentFolderFiles: updated, favoritePaths: nextFavs);
   }
 
-  // ── Chunked Transfer Engine (PC <-> Phone) ─────────────────────────────────
+  // ── Pipelined Chunked Transfer Engine (PC <-> Phone) ──────────────────────
+
+  Future<bool> _waitWhilePausedOrCheckCancelled(String id) async {
+    if (_cancelledTransfers.remove(id)) return true;
+    while (_pausedTransfers.contains(id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (_cancelledTransfers.remove(id)) return true;
+    }
+    return false;
+  }
 
   Future<String?> downloadPcFile(MockFile file) async {
     final id = 'dl_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
@@ -539,70 +611,130 @@ class FilesViewModel extends Notifier<FilesState> {
       final outFile = File('${dir.path}/${file.name}');
       final sink = outFile.openWrite();
       final net = ref.read(networkServiceProvider.notifier);
-      final sw = Stopwatch()..start();
+      final meter = _SpeedMeter();
+      var transferredBytes = 0;
 
-      var offset = 0;
       if (total == 0) {
-        final b64 = await net.sendQuery('FILE:GET:${file.path}');
+        final b64 = await net.sendQuery(
+          'FILE:GET:${file.path}',
+          timeout: const Duration(seconds: 20),
+        );
         if (b64 != null && b64.isNotEmpty) {
-          sink.add(base64Decode(b64));
+          final raw = base64Decode(b64);
+          sink.add(raw);
+          transferredBytes = raw.length;
+          meter.record(raw.length);
         }
       } else {
-        while (offset < total) {
-          if (_cancelledTransfers.remove(id)) {
-            await sink.close();
-            if (await outFile.exists()) await outFile.delete();
-            _updateTransfer(id, state: TransferState.cancelled, speed: 'Cancelled');
-            return null;
-          }
-          while (_pausedTransfers.contains(id)) {
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-            if (_cancelledTransfers.remove(id)) {
-              await sink.close();
-              _updateTransfer(id, state: TransferState.cancelled, speed: 'Cancelled');
-              return null;
+        final chunkCount = (total + _chunkSize - 1) ~/ _chunkSize;
+        final readyChunks = <int, Uint8List>{};
+        var nextDispatchIdx = 0;
+        var nextWriteIdx = 0;
+        var failed = false;
+        var cancelled = false;
+        String? failureMsg;
+
+        Future<void> worker() async {
+          while (!failed && !cancelled) {
+            if (await _waitWhilePausedOrCheckCancelled(id)) {
+              cancelled = true;
+              return;
             }
-          }
+            if (nextDispatchIdx >= chunkCount) return;
+            final idx = nextDispatchIdx++;
+            final offset = idx * _chunkSize;
+            final len = math.min(_chunkSize, total - offset);
 
-          final len = (total - offset) > _chunkSize ? _chunkSize : (total - offset);
-          final b64 = await net.sendQuery('FILE:GETCHUNK:${file.path}|$offset|$len');
-          if (b64 == null || b64.isEmpty) {
-            await sink.close();
-            _updateTransfer(id, state: TransferState.failed, errorMessage: 'Chunk read failed');
-            return null;
-          }
-          final bytes = base64Decode(b64);
-          if (bytes.isEmpty) break;
-          sink.add(bytes);
-          offset += bytes.length;
+            final b64 = await net.sendQuery(
+              'FILE:GETCHUNK:${file.path}|$offset|$len',
+              timeout: const Duration(seconds: 20),
+            );
+            if (b64 == null || b64.isEmpty) {
+              failed = true;
+              failureMsg ??= 'Chunk $idx read failed';
+              return;
+            }
 
-          final elapsedSec = sw.elapsedMilliseconds / 1000.0;
-          final mbps = elapsedSec > 0
-              ? ((offset / (1024 * 1024)) / elapsedSec).toStringAsFixed(1)
-              : '0.0';
+            final bytes = base64Decode(b64);
+            if (bytes.isEmpty) {
+              failed = true;
+              failureMsg ??= 'Empty chunk $idx received';
+              return;
+            }
+
+            readyChunks[idx] = bytes;
+            transferredBytes += bytes.length;
+            final sample = meter.record(bytes.length);
+
+            while (readyChunks.containsKey(nextWriteIdx)) {
+              sink.add(readyChunks.remove(nextWriteIdx)!);
+              nextWriteIdx++;
+            }
+
+            _updateTransfer(
+              id,
+              progress: (transferredBytes / total).clamp(0.0, 1.0),
+              speed: FilesState.formatSpeed(sample.liveBps),
+              bytesPerSec: sample.liveBps,
+              peakBytesPerSec: sample.peakBps,
+              peakSpeed: FilesState.formatSpeed(sample.peakBps),
+            );
+          }
+        }
+
+        final workers = List.generate(
+          math.min(_pipelineDepth, chunkCount),
+          (_) => worker(),
+        );
+        await Future.wait(workers);
+
+        if (cancelled) {
+          await sink.close();
+          if (await outFile.exists()) await outFile.delete();
           _updateTransfer(
             id,
-            progress: (offset / total).clamp(0.0, 1.0),
-            speed: '$mbps MB/s',
+            speed: 'Cancelled',
+            bytesPerSec: 0,
+            state: TransferState.cancelled,
           );
+          return null;
+        }
+        if (failed) {
+          await sink.close();
+          if (await outFile.exists()) await outFile.delete();
+          _updateTransfer(
+            id,
+            bytesPerSec: 0,
+            state: TransferState.failed,
+            errorMessage: failureMsg ?? 'Download failed',
+          );
+          return null;
         }
       }
 
       await sink.flush();
       await sink.close();
-      sw.stop();
+      final finalStats = meter.finish(math.max(transferredBytes, total));
 
       _updateTransfer(
         id,
         progress: 1.0,
-        speed: 'Saved',
+        speed: 'Avg ${FilesState.formatSpeed(finalStats.avgBps)}',
+        bytesPerSec: 0,
+        peakBytesPerSec: finalStats.peakBps,
+        peakSpeed: FilesState.formatSpeed(finalStats.peakBps),
         state: TransferState.completed,
         savedPath: outFile.path,
       );
       unawaited(_loadPhoneDownloads());
       return outFile.path;
     } catch (e) {
-      _updateTransfer(id, state: TransferState.failed, errorMessage: '$e');
+      _updateTransfer(
+        id,
+        bytesPerSec: 0,
+        state: TransferState.failed,
+        errorMessage: '$e',
+      );
       return null;
     }
   }
@@ -629,69 +761,218 @@ class FilesViewModel extends Notifier<FilesState> {
     try {
       final net = ref.read(networkServiceProvider.notifier);
       final raf = await localFile.open(mode: FileMode.read);
-      final sw = Stopwatch()..start();
-      var offset = 0;
+      final meter = _SpeedMeter();
+      var uploadedBytes = 0;
 
-      while (offset < total || total == 0) {
-        if (_cancelledTransfers.remove(id)) {
-          await raf.close();
-          _updateTransfer(id, state: TransferState.cancelled, speed: 'Cancelled');
-          return false;
-        }
-        final bytes = await raf.read(_chunkSize);
-        final isFinal = total == 0 || (offset + bytes.length >= total);
-        final b64 = base64Encode(bytes);
-        final rsp = await net.sendQuery(
-          'FILE:PUTCHUNK:$destPath|$offset|${isFinal ? '1' : '0'}|$b64',
-        );
-        if (rsp != 'OK') {
-          await raf.close();
-          _updateTransfer(id, state: TransferState.failed, errorMessage: rsp ?? 'Upload failed');
-          return false;
-        }
-        offset += bytes.length;
-        final elapsedSec = sw.elapsedMilliseconds / 1000.0;
-        final mbps = elapsedSec > 0
-            ? ((offset / (1024 * 1024)) / elapsedSec).toStringAsFixed(1)
-            : '0.0';
-        _updateTransfer(
-          id,
-          progress: total == 0 ? 1.0 : (offset / total).clamp(0.0, 1.0),
-          speed: '$mbps MB/s',
-        );
-        if (total == 0 || isFinal) break;
+      Future<Uint8List> readSlice(int offset, int len) async {
+        await raf.setPosition(offset);
+        return await raf.read(len);
       }
 
-      await raf.close();
-      _updateTransfer(id, progress: 1.0, speed: 'Uploaded', state: TransferState.completed);
+      if (total == 0) {
+        final rsp = await net.sendQuery(
+          'FILE:PUTCHUNK:$destPath|0|1|',
+          timeout: const Duration(seconds: 20),
+        );
+        await raf.close();
+        if (rsp != 'OK') {
+          _updateTransfer(
+            id,
+            bytesPerSec: 0,
+            state: TransferState.failed,
+            errorMessage: rsp ?? 'Upload failed',
+          );
+          return false;
+        }
+      } else {
+        final chunkCount = (total + _chunkSize - 1) ~/ _chunkSize;
+
+        // Send chunk 0 first so PC creates/truncates .propc.part safely before parallel workers run.
+        final firstLen = math.min(_chunkSize, total);
+        final firstBytes = await readSlice(0, firstLen);
+        final firstIsFinal = chunkCount == 1;
+        final firstRsp = await net.sendQuery(
+          'FILE:PUTCHUNK:$destPath|0|${firstIsFinal ? '1' : '0'}|${base64Encode(firstBytes)}',
+          timeout: const Duration(seconds: 20),
+        );
+        if (firstRsp != 'OK') {
+          await raf.close();
+          _updateTransfer(
+            id,
+            bytesPerSec: 0,
+            state: TransferState.failed,
+            errorMessage: firstRsp ?? 'Upload failed',
+          );
+          return false;
+        }
+        uploadedBytes += firstBytes.length;
+        final firstSample = meter.record(firstBytes.length);
+        _updateTransfer(
+          id,
+          progress: (uploadedBytes / total).clamp(0.0, 1.0),
+          speed: FilesState.formatSpeed(firstSample.liveBps),
+          bytesPerSec: firstSample.liveBps,
+          peakBytesPerSec: firstSample.peakBps,
+          peakSpeed: FilesState.formatSpeed(firstSample.peakBps),
+        );
+
+        // Pipeline middle chunks [1 .. chunkCount - 2] cleanly using 4 concurrent workers.
+        if (chunkCount > 2) {
+          var nextIdx = 1;
+          final lastMidIdx = chunkCount - 2;
+          var failed = false;
+          var cancelled = false;
+          String? errMsg;
+          Future<Uint8List> readQueue = Future.value(Uint8List(0));
+
+          Future<Uint8List> readQueued(int off, int len) {
+            final next = readQueue.then((_) => readSlice(off, len));
+            readQueue = next;
+            return next;
+          }
+
+          Future<void> worker() async {
+            while (!failed && !cancelled) {
+              if (await _waitWhilePausedOrCheckCancelled(id)) {
+                cancelled = true;
+                return;
+              }
+              if (nextIdx > lastMidIdx) return;
+              final idx = nextIdx++;
+              final off = idx * _chunkSize;
+              final len = math.min(_chunkSize, total - off);
+              final bytes = await readQueued(off, len);
+              final rsp = await net.sendQuery(
+                'FILE:PUTCHUNK:$destPath|$off|0|${base64Encode(bytes)}',
+                timeout: const Duration(seconds: 20),
+              );
+              if (rsp != 'OK') {
+                failed = true;
+                errMsg ??= rsp ?? 'Chunk $idx upload failed';
+                return;
+              }
+              uploadedBytes += bytes.length;
+              final sample = meter.record(bytes.length);
+              _updateTransfer(
+                id,
+                progress: (uploadedBytes / total).clamp(0.0, 1.0),
+                speed: FilesState.formatSpeed(sample.liveBps),
+                bytesPerSec: sample.liveBps,
+                peakBytesPerSec: sample.peakBps,
+                peakSpeed: FilesState.formatSpeed(sample.peakBps),
+              );
+            }
+          }
+
+          final workers = List.generate(
+            math.min(_pipelineDepth, lastMidIdx),
+            (_) => worker(),
+          );
+          await Future.wait(workers);
+
+          if (cancelled) {
+            await raf.close();
+            _updateTransfer(
+              id,
+              speed: 'Cancelled',
+              bytesPerSec: 0,
+              state: TransferState.cancelled,
+            );
+            return false;
+          }
+          if (failed) {
+            await raf.close();
+            _updateTransfer(
+              id,
+              bytesPerSec: 0,
+              state: TransferState.failed,
+              errorMessage: errMsg ?? 'Upload failed',
+            );
+            return false;
+          }
+        }
+
+        // Send final chunk after all earlier slices succeed so PC commits atomically.
+        if (chunkCount >= 2) {
+          if (await _waitWhilePausedOrCheckCancelled(id)) {
+            await raf.close();
+            _updateTransfer(
+              id,
+              speed: 'Cancelled',
+              bytesPerSec: 0,
+              state: TransferState.cancelled,
+            );
+            return false;
+          }
+          final lastOffset = (chunkCount - 1) * _chunkSize;
+          final lastBytes = await readSlice(lastOffset, total - lastOffset);
+          final rsp = await net.sendQuery(
+            'FILE:PUTCHUNK:$destPath|$lastOffset|1|${base64Encode(lastBytes)}',
+            timeout: const Duration(seconds: 20),
+          );
+          if (rsp != 'OK') {
+            await raf.close();
+            _updateTransfer(
+              id,
+              bytesPerSec: 0,
+              state: TransferState.failed,
+              errorMessage: rsp ?? 'Final chunk failed',
+            );
+            return false;
+          }
+          uploadedBytes += lastBytes.length;
+          meter.record(lastBytes.length);
+        }
+
+        await raf.close();
+      }
+
+      final finalStats = meter.finish(math.max(uploadedBytes, total));
+      _updateTransfer(
+        id,
+        progress: 1.0,
+        speed: 'Avg ${FilesState.formatSpeed(finalStats.avgBps)}',
+        bytesPerSec: 0,
+        peakBytesPerSec: finalStats.peakBps,
+        peakSpeed: FilesState.formatSpeed(finalStats.peakBps),
+        state: TransferState.completed,
+      );
       unawaited(_loadPcDirectory(state.breadcrumbs));
       return true;
     } catch (e) {
-      _updateTransfer(id, state: TransferState.failed, errorMessage: '$e');
+      _updateTransfer(
+        id,
+        bytesPerSec: 0,
+        state: TransferState.failed,
+        errorMessage: '$e',
+      );
       return false;
     }
   }
 
   void pauseTransfer(String id) {
     _pausedTransfers.add(id);
-    _updateTransfer(id, state: TransferState.paused);
+    _updateTransfer(id, bytesPerSec: 0, speed: 'Paused', state: TransferState.paused);
   }
 
   void resumeTransfer(String id) {
     _pausedTransfers.remove(id);
-    _updateTransfer(id, state: TransferState.transferring);
+    _updateTransfer(id, speed: 'Resuming…', state: TransferState.transferring);
   }
 
   void cancelTransfer(String id) {
     _pausedTransfers.remove(id);
     _cancelledTransfers.add(id);
-    _updateTransfer(id, state: TransferState.cancelled);
+    _updateTransfer(id, bytesPerSec: 0, speed: 'Cancelled', state: TransferState.cancelled);
   }
 
   void _updateTransfer(
     String id, {
     double? progress,
     String? speed,
+    double? bytesPerSec,
+    double? peakBytesPerSec,
+    String? peakSpeed,
     TransferState? state,
     String? savedPath,
     String? errorMessage,
@@ -701,6 +982,9 @@ class FilesViewModel extends Notifier<FilesState> {
             ? t.copyWith(
                 progress: progress,
                 speed: speed,
+                bytesPerSec: bytesPerSec,
+                peakBytesPerSec: peakBytesPerSec,
+                peakSpeed: peakSpeed,
                 state: state,
                 savedPath: savedPath,
                 errorMessage: errorMessage,
@@ -708,6 +992,42 @@ class FilesViewModel extends Notifier<FilesState> {
             : t)
         .toList(growable: false);
     this.state = this.state.copyWith(transfers: updated);
+  }
+}
+
+class _SpeedMeter {
+  final Stopwatch _totalSw = Stopwatch()..start();
+  final Stopwatch _windowSw = Stopwatch()..start();
+  int _windowBytes = 0;
+  double _emaBps = 0;
+  double _peakBps = 0;
+
+  ({double liveBps, double peakBps}) record(int addedBytes) {
+    _windowBytes += addedBytes;
+    final totalMs = math.max(1, _totalSw.elapsedMilliseconds);
+    final winMs = _windowSw.elapsedMilliseconds;
+
+    if (winMs >= 120) {
+      final instant = (_windowBytes * 1000.0) / winMs;
+      _emaBps = _emaBps == 0 ? instant : (_emaBps * 0.45 + instant * 0.55);
+      _windowBytes = 0;
+      _windowSw.reset();
+    } else if (_emaBps == 0) {
+      _emaBps = (_windowBytes * 1000.0) / totalMs;
+    }
+
+    if (_emaBps > _peakBps) {
+      _peakBps = _emaBps;
+    }
+    return (liveBps: _emaBps, peakBps: _peakBps);
+  }
+
+  ({double avgBps, double peakBps}) finish(int totalBytes) {
+    _totalSw.stop();
+    final sec = math.max(0.001, _totalSw.elapsedMilliseconds / 1000.0);
+    final avgBps = totalBytes / sec;
+    if (avgBps > _peakBps) _peakBps = avgBps;
+    return (avgBps: avgBps, peakBps: _peakBps);
   }
 }
 

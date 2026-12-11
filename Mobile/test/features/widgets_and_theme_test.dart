@@ -8,6 +8,7 @@ import 'package:remote_app/core/security/credential_store.dart';
 import 'package:remote_app/core/services/network_service.dart';
 import 'package:remote_app/core/theme/app_theme.dart';
 import 'package:remote_app/presentation/common/offline_banner.dart';
+import 'package:remote_app/presentation/files/components/files_header.dart';
 import 'package:remote_app/presentation/files/components/transfer_card.dart';
 import 'package:remote_app/presentation/files/files_viewmodel.dart';
 import 'package:remote_app/presentation/main_screen.dart';
@@ -33,6 +34,9 @@ void main() {
       totalBytes: 0,
       progress: 0.42,
       speed: '1.2 MB/s',
+      bytesPerSec: 1258291,
+      peakBytesPerSec: 2516582,
+      peakSpeed: '2.4 MB/s',
       state: TransferState.transferring,
     );
 
@@ -50,7 +54,8 @@ void main() {
     );
 
     expect(find.text('sample.bin'), findsOneWidget);
-    expect(find.text('1.2 MB/s · 42%'), findsOneWidget);
+    expect(find.textContaining('1.2 MB/s'), findsOneWidget);
+    expect(find.textContaining('2.4 MB/s'), findsOneWidget);
     expect(find.text('42% · --'), findsOneWidget);
   });
 
@@ -108,6 +113,79 @@ void main() {
 
     expect(find.text('Pro PC Remote Locked'), findsNothing);
     expect(find.text('Pro PC Remote'), findsOneWidget);
+    // Clean up prefs override assertion check
     expect(SettingsViewModel.new, isNotNull);
+  });
+
+  testWidgets('FilesHeader and MainScreen show live red dot & live speed during active transfers', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+          biometricAuthProvider.overrideWithValue(FakeBiometricAuthPort()),
+          networkServiceProvider.overrideWith(_TestNetworkService.new),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const MainScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // No active transfers initially -> no live red dot on Files nav tab
+    expect(find.byKey(const ValueKey('files_nav_live_dot')), findsNothing);
+
+    final element = tester.element(find.byType(MainScreen));
+    final container = ProviderScope.containerOf(element);
+    container.read(filesViewModelProvider.notifier).seedTransfersForTest(const [
+      MockTransfer(
+        id: 't_live',
+        fileName: 'movie.mp4',
+        isUpload: false,
+        totalSize: '50.0 MB',
+        totalBytes: 52428800,
+        progress: 0.5,
+        speed: '14.5 MB/s',
+        bytesPerSec: 15204352,
+        peakBytesPerSec: 19922944,
+        peakSpeed: '19.0 MB/s',
+        state: TransferState.transferring,
+      ),
+    ]);
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('files_nav_live_dot')), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: FilesHeader(
+            currentTab: FilesTab.transfers,
+            onTabChanged: (_) {},
+            searchQuery: '',
+            onSearchChanged: (_) {},
+            isMultiSelect: false,
+            selectedCount: 0,
+            activeTransferCount: 1,
+            hasActiveTransfers: true,
+            liveSpeedLabel: '14.5 MB/s',
+            onCancelMultiSelect: () {},
+            onSelectAll: () {},
+            onDeleteSelected: () {},
+            onRefresh: () {},
+            isConnected: true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('transfers_tab_live_dot')), findsOneWidget);
+    expect(find.textContaining('14.5 MB/s'), findsOneWidget);
   });
 }

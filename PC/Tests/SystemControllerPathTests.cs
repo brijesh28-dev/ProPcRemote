@@ -72,5 +72,46 @@ namespace ProPcRemote.Tests
             Buffer.BlockCopy(Convert.FromBase64String(read2), 0, combined, half, original.Length - half);
             Assert.Equal(original, combined);
         }
+
+        [Fact]
+        public async Task ConcurrentOutOfOrderChunks_WriteAndRead_RoundTripsExactBytes()
+        {
+            string filePath = Path.Combine(_tempDir, "pipelined_2mb.bin");
+            const int sliceSize = 256 * 1024;
+            const int totalBytes = 6 * sliceSize + 12345; // ~1.51 MB across 7 slices
+            byte[] original = new byte[totalBytes];
+            new Random(99).NextBytes(original);
+
+            // Chunk 0 first (initializes .propc.part)
+            Assert.True(SystemController.WriteFileChunkBase64(
+                filePath, 0, Convert.ToBase64String(original, 0, sliceSize), isFinal: false));
+
+            // Middle chunks 1..5 in parallel out-of-order (reversed scheduling + ThreadPool jitter)
+            var midIndices = new[] { 5, 3, 1, 4, 2 };
+            var tasks = new System.Threading.Tasks.Task<bool>[midIndices.Length];
+            for (int i = 0; i < midIndices.Length; i++)
+            {
+                int chunkIdx = midIndices[i];
+                tasks[i] = System.Threading.Tasks.Task.Run(() =>
+                {
+                    int off = chunkIdx * sliceSize;
+                    return SystemController.WriteFileChunkBase64(
+                        filePath, off, Convert.ToBase64String(original, off, sliceSize), isFinal: false);
+                });
+            }
+            var results = await System.Threading.Tasks.Task.WhenAll(tasks);
+            Assert.All(results, Assert.True);
+
+            // Final chunk commits .propc.part -> final target
+            int lastOffset = 6 * sliceSize;
+            Assert.True(SystemController.WriteFileChunkBase64(
+                filePath,
+                lastOffset,
+                Convert.ToBase64String(original, lastOffset, totalBytes - lastOffset),
+                isFinal: true));
+
+            byte[] loaded = await File.ReadAllBytesAsync(filePath);
+            Assert.Equal(original, loaded);
+        }
     }
 }

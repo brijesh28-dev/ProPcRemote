@@ -294,14 +294,7 @@ class FileBrowserScreen extends ConsumerWidget {
     final state = ref.watch(filesViewModelProvider);
     final vm = ref.read(filesViewModelProvider.notifier);
 
-    final activeTransfers = state.transfers
-        .where(
-          (t) =>
-              t.state == TransferState.transferring ||
-              t.state == TransferState.queued ||
-              t.state == TransferState.paused,
-        )
-        .length;
+    final activeTransfers = state.activeTransferCount;
 
     return Scaffold(
       backgroundColor: p.background,
@@ -317,6 +310,8 @@ class FileBrowserScreen extends ConsumerWidget {
               isMultiSelect: state.isMultiSelect,
               selectedCount: state.selectedFileIds.length,
               activeTransferCount: activeTransfers,
+              hasActiveTransfers: state.hasActiveTransfers,
+              liveSpeedLabel: state.liveSpeedLabel,
               onCancelMultiSelect: vm.cancelSelection,
               onSelectAll: vm.selectAll,
               onDeleteSelected: () => _confirmDelete(context, ref),
@@ -514,24 +509,100 @@ class FileBrowserScreen extends ConsumerWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      itemCount: state.transfers.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final transfer = state.transfers[index];
-        return TransferCard(
-          transfer: transfer,
-          onPauseResume: () {
-            if (transfer.state == TransferState.paused) {
-              vm.resumeTransfer(transfer.id);
-            } else {
-              vm.pauseTransfer(transfer.id);
-            }
-          },
-          onCancel: () => vm.cancelTransfer(transfer.id),
-        );
-      },
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: state.hasActiveTransfers
+                  ? const Color(0xFFFF3B30).withValues(alpha: 0.45)
+                  : p.border,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: state.hasActiveTransfers
+                      ? const Color(0xFFFF3B30)
+                      : p.success,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.hasActiveTransfers ? 'Live Speed' : 'Transfer Engine',
+                      style: TextStyle(color: p.textMuted, fontSize: 11),
+                    ),
+                    Text(
+                      state.hasActiveTransfers
+                          ? state.liveSpeedLabel
+                          : '4x Pipelined 1 MB',
+                      style: TextStyle(
+                        color: state.hasActiveTransfers
+                            ? p.primary
+                            : p.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    'Max Speed',
+                    style: TextStyle(color: p.textMuted, fontSize: 11),
+                  ),
+                  Text(
+                    state.maxSpeedLabel,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            itemCount: state.transfers.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final transfer = state.transfers[index];
+              return TransferCard(
+                transfer: transfer,
+                onPauseResume: () {
+                  if (transfer.state == TransferState.paused) {
+                    vm.resumeTransfer(transfer.id);
+                  } else {
+                    vm.pauseTransfer(transfer.id);
+                  }
+                },
+                onCancel: () => vm.cancelTransfer(transfer.id),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

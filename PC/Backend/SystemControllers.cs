@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -18,8 +19,10 @@ namespace ProPcRemote
         public static volatile bool RestrictFilesToUserProfile = false;
 
         private const int MaxSingleFileBytes = 10 * 1024 * 1024;
-        private const int MaxChunkedFileBytes = 100 * 1024 * 1024;
+        private const long MaxChunkedFileBytes = 512L * 1024 * 1024;
         private const int MaxChunkSliceBytes = 1024 * 1024;
+        private static readonly ConcurrentDictionary<string, object> _partFileLocks =
+            new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> ReservedDosNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -417,15 +420,22 @@ namespace ProPcRemote
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
                 string partPath = fullPath + ".propc.part";
-                FileMode mode = offset == 0 ? FileMode.Create : FileMode.OpenOrCreate;
-                using (var fs = new FileStream(partPath, mode, FileAccess.Write, FileShare.None))
+                object partLock = _partFileLocks.GetOrAdd(partPath, _ => new object());
+                lock (partLock)
                 {
-                    fs.Seek(offset, SeekOrigin.Begin);
-                    fs.Write(bytes, 0, bytes.Length);
-                }
+                    FileMode mode = offset == 0 ? FileMode.Create : FileMode.OpenOrCreate;
+                    using (var fs = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 262144))
+                    {
+                        fs.Seek(offset, SeekOrigin.Begin);
+                        fs.Write(bytes, 0, bytes.Length);
+                    }
 
-                if (isFinal)
-                    File.Move(partPath, fullPath, overwrite: true);
+                    if (isFinal)
+                    {
+                        File.Move(partPath, fullPath, overwrite: true);
+                        _partFileLocks.TryRemove(partPath, out _);
+                    }
+                }
 
                 return true;
             }

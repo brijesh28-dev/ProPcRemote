@@ -6,6 +6,7 @@ import '../core/theme/app_colors.dart';
 import 'controls/system_controls_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'files/file_browser_screen.dart';
+import 'files/files_viewmodel.dart';
 import 'settings/settings_viewmodel.dart';
 import 'touchpad/touchpad_screen.dart';
 
@@ -83,6 +84,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final currentIndex = ref.watch(mainTabProvider);
+    final hasActiveTransfers = ref.watch(
+      filesViewModelProvider.select((s) => s.hasActiveTransfers),
+    );
     final p = context.palette;
 
     if (_isLocked) {
@@ -135,29 +139,59 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         onDestinationSelected: (index) {
           ref.read(mainTabProvider.notifier).setTab(index);
         },
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.dashboard_outlined),
             selectedIcon: Icon(Icons.dashboard),
             label: 'Dashboard',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.tune_outlined),
             selectedIcon: Icon(Icons.tune),
             label: 'Controls',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.mouse_outlined),
             selectedIcon: Icon(Icons.mouse),
             label: 'Touchpad',
           ),
           NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder),
+            icon: _filesTabIcon(Icons.folder_outlined, hasActiveTransfers, p),
+            selectedIcon: _filesTabIcon(Icons.folder, hasActiveTransfers, p),
             label: 'Files',
           ),
         ],
       ),
+    );
+  }
+
+  Widget _filesTabIcon(IconData icon, bool showLiveDot, AppPalette p) {
+    if (!showLiveDot) return Icon(icon);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(icon),
+        Positioned(
+          right: -4,
+          top: -3,
+          child: Container(
+            key: const ValueKey('files_nav_live_dot'),
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFF3B30),
+              shape: BoxShape.circle,
+              border: Border.all(color: p.surface, width: 1.5),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFFFF3B30).withValues(alpha: 0.55),
+                  blurRadius: 6,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -43,31 +43,57 @@ class TransferCard extends StatelessWidget {
             ? p.error
             : (isPaused || isCancelled ? Colors.amberAccent : p.primary));
 
+    final hasPeak = transfer.peakBytesPerSec > 0 ||
+        (transfer.peakSpeed.isNotEmpty && transfer.peakSpeed != '0 B/s');
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.border),
+        border: Border.all(
+          color: isTransferring
+              ? const Color(0xFFFF3B30).withValues(alpha: 0.4)
+              : p.border,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  transfer.isUpload
-                      ? Icons.upload_rounded
-                      : Icons.download_rounded,
-                  color: accent,
-                  size: 18,
-                ),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      transfer.isUpload
+                          ? Icons.upload_rounded
+                          : Icons.download_rounded,
+                      color: accent,
+                      size: 18,
+                    ),
+                  ),
+                  if (isTransferring)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFF3B30),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: p.surface, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -87,7 +113,7 @@ class TransferCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       isCompleted
-                          ? 'Completed (${transfer.totalSize})'
+                          ? 'Completed (${transfer.totalSize}) · ${transfer.speed}'
                           : (isFailed
                               ? (transfer.errorMessage ?? 'Transfer failed')
                               : (isCancelled
@@ -96,8 +122,14 @@ class TransferCard extends StatelessWidget {
                                       ? 'Paused · ${_transferredText()}'
                                       : '${transfer.speed} · ${(transfer.progress * 100).round()}%'))),
                       style: TextStyle(
-                        color: isFailed ? p.error : p.textMuted,
+                        color: isFailed
+                            ? p.error
+                            : (isTransferring ? p.primary : p.textMuted),
                         fontSize: 12,
+                        fontWeight: isTransferring
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -135,12 +167,45 @@ class TransferCard extends StatelessWidget {
                 minHeight: 4,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              _transferredText(),
-              style: TextStyle(color: p.textDisabled, fontSize: 11),
-            ),
-          ],
+            const SizedBox(height: 8),
+          ] else if (hasPeak)
+            const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (!isCompleted && !isCancelled)
+                Text(
+                  _transferredText(),
+                  style: TextStyle(color: p.textDisabled, fontSize: 11),
+                )
+              else
+                Text(
+                  transfer.isUpload ? 'Upload to PC' : 'Saved to Phone',
+                  style: TextStyle(color: p.textDisabled, fontSize: 11),
+                ),
+              if (hasPeak)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surfaceInset,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Text(
+                    'Max ${transfer.peakSpeed}',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
