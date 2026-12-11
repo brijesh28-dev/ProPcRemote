@@ -48,6 +48,8 @@ namespace ProPcRemote
         private readonly PairingService _pairing;
         private System.Threading.Timer? _broadcastTimer;
 
+        public TransferManager Transfers { get; } = new();
+
         public event Action<string>? OnLogMessage;
         public event Action<string>? OnClientConnected;
         public event Action<string>? OnClientDisconnected;
@@ -133,13 +135,58 @@ namespace ProPcRemote
             }
         }
 
+        public async Task<IReadOnlyList<TransferItemSnapshot>> PushFileOffersAsync(IEnumerable<string> paths)
+        {
+            var results = new List<TransferItemSnapshot>();
+            if (!CommandDispatcher.AllowFileAccess)
+            {
+                Log("File transfer policy disabled — cannot push files.");
+                return results;
+            }
+
+            var activeClients = _authenticated.Where(kv => kv.Value).Select(kv => kv.Key).ToList();
+
+            foreach (var rawPath in paths)
+            {
+                if (!SystemController.IsPathSafeForRead(rawPath, out string safePath))
+                {
+                    Log($"Blocked outbound file offer: {rawPath}");
+                    continue;
+                }
+                var info = new FileInfo(safePath);
+                if (!info.Exists) continue;
+
+                string sha = await Task.Run(() => SystemController.ComputeFileSha256Hex(safePath));
+                string transferId = $"pc_{Guid.NewGuid():N}"[..16];
+                var snap = Transfers.QueueOutboundOffer(transferId, safePath, info.Length, sha);
+                results.Add(snap);
+
+                string pathB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(safePath));
+                string nameB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(info.Name));
+                string wire = $"FILE_OFFER:{transferId}|{info.Length}|{sha}|{pathB64}|{nameB64}";
+                foreach (var cid in activeClients)
+                    SendToClient(cid, wire);
+            }
+
+            if (results.Count > 0)
+                Log($"Queued {results.Count} outbound file offer(s) to Phone.");
+            return results;
+        }
+
+        public void CancelTransfer(string transferId)
+        {
+            Transfers.CancelById(transferId);
+            foreach (var cid in _authenticated.Where(kv => kv.Value).Select(kv => kv.Key))
+                SendToClient(cid, $"FILE_OFFER_CANCEL:{transferId}");
+        }
+
         public void Start()
         {
             _cts = new CancellationTokenSource();
             if (EnableFirewallRules)
                 TryAddFirewallRules();
 
-            _dispatcher = new CommandDispatcher(SendToClient, msg => Log(msg));
+            _dispatcher = new CommandDispatcher(SendToClient, msg => Log(msg), Transfers);
 
             if (EnableUdpDiscovery)
             {

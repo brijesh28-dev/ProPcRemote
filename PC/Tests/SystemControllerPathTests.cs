@@ -113,5 +113,52 @@ namespace ProPcRemote.Tests
             byte[] loaded = await File.ReadAllBytesAsync(filePath);
             Assert.Equal(original, loaded);
         }
+
+        [Fact]
+        public void Sha256_ResumePartSize_UniqueInboxName_AndCommitHashVerification()
+        {
+            string filePath = Path.Combine(_tempDir, "hashcheck.bin");
+            byte[] data = new byte[8192];
+            new Random(77).NextBytes(data);
+            string expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+
+            Assert.True(SystemController.WriteFileChunkBase64(filePath, 0, Convert.ToBase64String(data), isFinal: false));
+            Assert.Equal(data.Length, SystemController.GetPartialFileSize(filePath));
+            Assert.False(File.Exists(filePath));
+
+            // Wrong hash rejects promotion cleanly
+            Assert.False(SystemController.CommitUploadedFileWithHash(filePath, new string('0', 64)));
+            Assert.False(File.Exists(filePath));
+
+            // Matching hash commits .propc.part -> final path
+            Assert.True(SystemController.CommitUploadedFileWithHash(filePath, expectedHash));
+            Assert.True(File.Exists(filePath));
+            Assert.Equal(expectedHash, SystemController.ComputeFileSha256Hex(filePath));
+
+            // Unique destination preserves original and picks "hashcheck (1).bin"
+            string unique = SystemController.GetUniqueDestinationPath(filePath);
+            Assert.EndsWith("hashcheck (1).bin", unique, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void TransferManager_TracksLiveAndPeakSpeed_AndClearsCompleted()
+        {
+            var tm = new TransferManager();
+            Assert.False(tm.HasActiveTransfers);
+
+            tm.RecordInboundChunk(@"C:\Users\Public\demo.bin", offset: 0, chunkBytes: 1024 * 1024, isFinal: false);
+            Assert.True(tm.HasActiveTransfers);
+            Assert.Single(tm.GetSnapshot());
+
+            tm.CompleteInbound(@"C:\Users\Public\demo.bin", totalBytes: 1024 * 1024, verified: true, sha256: "abc123");
+            Assert.False(tm.HasActiveTransfers);
+            var item = Assert.Single(tm.GetSnapshot());
+            Assert.Equal(TransferStatus.Completed, item.Status);
+            Assert.True(item.ChecksumVerified);
+            Assert.True(tm.MaxPeakBytesPerSec >= 0);
+
+            tm.ClearCompleted();
+            Assert.Empty(tm.GetSnapshot());
+        }
     }
 }

@@ -19,6 +19,7 @@ class SettingsState {
   final bool hapticFeedback;
   final bool confirmLargeFiles;
   final bool autoResumeTransfers;
+  final bool autoReceivePcFiles;
   final ThemeMode themeMode;
   final bool reduceMotion;
   final bool developerMode;
@@ -38,6 +39,7 @@ class SettingsState {
     required this.hapticFeedback,
     required this.confirmLargeFiles,
     required this.autoResumeTransfers,
+    this.autoReceivePcFiles = true,
     required this.themeMode,
     required this.reduceMotion,
     required this.developerMode,
@@ -58,6 +60,7 @@ class SettingsState {
     bool? hapticFeedback,
     bool? confirmLargeFiles,
     bool? autoResumeTransfers,
+    bool? autoReceivePcFiles,
     ThemeMode? themeMode,
     bool? reduceMotion,
     bool? developerMode,
@@ -77,6 +80,7 @@ class SettingsState {
       hapticFeedback: hapticFeedback ?? this.hapticFeedback,
       confirmLargeFiles: confirmLargeFiles ?? this.confirmLargeFiles,
       autoResumeTransfers: autoResumeTransfers ?? this.autoResumeTransfers,
+      autoReceivePcFiles: autoReceivePcFiles ?? this.autoReceivePcFiles,
       themeMode: themeMode ?? this.themeMode,
       reduceMotion: reduceMotion ?? this.reduceMotion,
       developerMode: developerMode ?? this.developerMode,
@@ -112,6 +116,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
       hapticFeedback: prefs.getBool('set_haptics') ?? true,
       confirmLargeFiles: prefs.getBool('set_confirmLargeFiles') ?? true,
       autoResumeTransfers: prefs.getBool('set_autoResumeTransfers') ?? true,
+      autoReceivePcFiles: prefs.getBool('set_autoReceivePcFiles') ?? true,
       themeMode: initialTheme,
       reduceMotion: prefs.getBool('set_reduceMotion') ?? false,
       developerMode: prefs.getBool('set_developerMode') ?? false,
@@ -187,6 +192,11 @@ class SettingsViewModel extends Notifier<SettingsState> {
   void toggleAutoResumeTransfers(bool val) {
     state = state.copyWith(autoResumeTransfers: val);
     _saveBool('set_autoResumeTransfers', val);
+  }
+
+  void toggleAutoReceivePcFiles(bool val) {
+    state = state.copyWith(autoReceivePcFiles: val);
+    _saveBool('set_autoReceivePcFiles', val);
   }
 
   void setThemeMode(ThemeMode mode) {

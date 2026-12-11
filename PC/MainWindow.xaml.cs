@@ -79,8 +79,11 @@ namespace ProPcRemote
             _server.OnCommandReceived += OnCommand;
             _server.OnTelemetryReceived += UpdateTelemetry;
             _server.OnPinChanged += pin => Dispatcher.Invoke(() => DisplayPin(pin));
+            _server.Transfers.TransfersUpdated += () => Dispatcher.BeginInvoke(RefreshTransfersUi);
             _server.Start();
             RefreshPairedDevicesUi();
+            RefreshTransfersUi();
+            LoadTransferPrefsUi();
 
             SetOffline();
             NavDashboard_Click(this, new RoutedEventArgs());
@@ -116,22 +119,24 @@ namespace ProPcRemote
         // ─────────────────────────────────────────────────────────────────
 
         private void NavDashboard_Click(object s, RoutedEventArgs e) => SwitchPanel(0);
-        private void NavActivity_Click(object s, RoutedEventArgs e) => SwitchPanel(1);
-        private void NavSettings_Click(object s, RoutedEventArgs e) => SwitchPanel(2);
+        private void NavTransfers_Click(object s, RoutedEventArgs e) => SwitchPanel(1);
+        private void NavActivity_Click(object s, RoutedEventArgs e) => SwitchPanel(2);
+        private void NavSettings_Click(object s, RoutedEventArgs e) => SwitchPanel(3);
 
         private void SwitchPanel(int idx)
         {
             _activeNavIndex = idx;
             PanelDashboard.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
-            PanelActivity.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
-            PanelSettings.Visibility = idx == 2 ? Visibility.Visible : Visibility.Collapsed;
+            PanelTransfers.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            PanelActivity.Visibility = idx == 2 ? Visibility.Visible : Visibility.Collapsed;
+            PanelSettings.Visibility = idx == 3 ? Visibility.Visible : Visibility.Collapsed;
             SetNavHighlight(idx);
         }
 
         private void SetNavHighlight(int idx)
         {
-            var navButtons = new[] { NavDashboard, NavActivity, NavSettings };
-            var labels = new[] { NavDashLbl, NavActivityLbl, NavSettingsLbl };
+            var navButtons = new[] { NavDashboard, NavTransfers, NavActivity, NavSettings };
+            var labels = new[] { NavDashLbl, NavTransfersLbl, NavActivityLbl, NavSettingsLbl };
             var activeBg = ResolveBrush("IsoNavActiveBg", System.Windows.Media.Brushes.Transparent);
             var activeBorder = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Transparent);
             var textPrimary = ResolveBrush("IsoTextPrimary", System.Windows.Media.Brushes.White);
@@ -553,6 +558,14 @@ namespace ProPcRemote
 
             var menu = new System.Windows.Forms.ContextMenuStrip();
             menu.Items.Add("Show Control Deck", null, (_, _) => ShowWindow());
+            menu.Items.Add("Send Files to Phone…", null, (_, _) => Dispatcher.Invoke(() =>
+            {
+                ShowWindow();
+                SwitchPanel(1);
+                SendFilesToPhone_Click(this, new RoutedEventArgs());
+            }));
+            menu.Items.Add("Open Receive Folder", null, (_, _) => Dispatcher.Invoke(() => OpenReceiveFolder_Click(this, new RoutedEventArgs())));
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             _trayPinItem = new System.Windows.Forms.ToolStripMenuItem($"Copy PIN ({_server.CurrentPin})", null, (_, _) =>
             {
                 System.Windows.Clipboard.SetText(_server.CurrentPin);
@@ -892,5 +905,171 @@ namespace ProPcRemote
         }
 
         private static string GetPrimaryIp() => NetworkServer.GetPrimaryIp();
+
+        // ─────────────────────────────────────────────────────────────────
+        // Bidirectional File Transfers UI & Drag-and-Drop Handlers
+        // ─────────────────────────────────────────────────────────────────
+
+        private void LoadTransferPrefsUi()
+        {
+            ReceiveFolderText.Text = SystemController.ResolveReceiveInboxPath();
+            AutoAcceptUploadsCheck.IsChecked = ThemeManager.AutoAcceptUploads;
+        }
+
+        private void RefreshTransfersUi()
+        {
+            var list = _server.Transfers.GetSnapshot();
+            bool hasActive = _server.Transfers.HasActiveTransfers;
+            NavTransferDot.Visibility = hasActive ? Visibility.Visible : Visibility.Collapsed;
+            TransferList.ItemsSource = list;
+            TransferEmptyHint.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (hasActive)
+            {
+                TransferLiveDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 59, 48));
+                TransferLiveSpeedText.Text = $"LIVE · {TransferManager.FormatSpeed(_server.Transfers.TotalLiveBytesPerSec)}";
+            }
+            else
+            {
+                TransferLiveDot.Fill = ResolveBrush("IsoGreen", System.Windows.Media.Brushes.LimeGreen);
+                TransferLiveSpeedText.Text = "Idle · 0 B/s";
+            }
+            TransferMaxSpeedText.Text = $"Max {TransferManager.FormatSpeed(_server.Transfers.MaxPeakBytesPerSec)}";
+        }
+
+        private async void SendFilesToPhone_Click(object s, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Select files to send to your connected phone",
+                Multiselect = true,
+                Filter = "All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+                await PushSelectedFilesAsync(dlg.FileNames);
+        }
+
+        private void TransferDropZone_DragOver(object s, System.Windows.DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+            {
+                e.Effects = System.Windows.DragDropEffects.Copy;
+                TransferDropZone.BorderBrush = ResolveBrush("IsoPrimary", System.Windows.Media.Brushes.DeepSkyBlue);
+            }
+            else
+            {
+                e.Effects = System.Windows.DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void TransferDropZone_DragLeave(object s, System.Windows.DragEventArgs e)
+        {
+            TransferDropZone.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+        }
+
+        private async void TransferDropZone_Drop(object s, System.Windows.DragEventArgs e)
+        {
+            TransferDropZone.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+            if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
+            if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] dropped)
+                await PushSelectedFilesAsync(ExpandDroppedFiles(dropped));
+        }
+
+        private static List<string> ExpandDroppedFiles(IEnumerable<string> paths)
+        {
+            var files = new List<string>();
+            foreach (var p in paths)
+            {
+                if (File.Exists(p))
+                    files.Add(p);
+                else if (Directory.Exists(p))
+                {
+                    try
+                    {
+                        foreach (var child in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
+                        {
+                            files.Add(child);
+                            if (files.Count >= 50) return files;
+                        }
+                    }
+                    catch { }
+                }
+                if (files.Count >= 50) break;
+            }
+            return files;
+        }
+
+        private async Task PushSelectedFilesAsync(IEnumerable<string> paths)
+        {
+            var pushed = await _server.PushFileOffersAsync(paths);
+            if (pushed.Count == 0)
+                FooterStatus.Text = "No readable files queued (check policy or selection).";
+            else
+                FooterStatus.Text = $"Sent {pushed.Count} file offer(s) to phone.";
+        }
+
+        private void OpenReceiveFolder_Click(object s, RoutedEventArgs e)
+        {
+            string dir = SystemController.ResolveReceiveInboxPath();
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        private void ChangeReceiveFolder_Click(object s, RoutedEventArgs e)
+        {
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Choose default folder for files received from your phone",
+                SelectedPath = SystemController.ResolveReceiveInboxPath(),
+                UseDescriptionForTitle = true
+            };
+            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            {
+                ThemeManager.SetReceiveFolder(dlg.SelectedPath);
+                LoadTransferPrefsUi();
+                FooterStatus.Text = $"Receive folder updated: {dlg.SelectedPath}";
+                AddLog($"SET   Receive Inbox: {dlg.SelectedPath}");
+            }
+        }
+
+        private void TransferPrefs_Changed(object s, RoutedEventArgs e)
+        {
+            if (_initializingUi) return;
+            ThemeManager.SetAutoAcceptUploads(AutoAcceptUploadsCheck.IsChecked == true);
+        }
+
+        private void ClearCompletedTransfers_Click(object s, RoutedEventArgs e)
+        {
+            _server.Transfers.ClearCompleted();
+        }
+
+        private void CancelTransferItem_Click(object s, RoutedEventArgs e)
+        {
+            if (s is System.Windows.Controls.Button btn && btn.Tag is string id)
+                _server.CancelTransfer(id);
+        }
+
+        private void OpenTransferFolder_Click(object s, RoutedEventArgs e)
+        {
+            if (s is System.Windows.Controls.Button btn && btn.Tag is string path)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+                    else
+                    {
+                        string? dir = Path.GetDirectoryName(path);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+                    }
+                }
+                catch { }
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart' as fp;
 import 'package:flutter/material.dart';
@@ -75,29 +76,34 @@ class FileBrowserScreen extends ConsumerWidget {
   Future<void> _pickAndUploadFile(BuildContext context, WidgetRef ref) async {
     final picked = await fp.FilePicker.pickFiles();
     if (picked.isEmpty) return;
-    final first = picked.first;
-    final path = first.path;
-    if (path == null) return;
 
-    final file = File(path);
-    final sizeBytes = await file.length();
+    var totalBatchBytes = 0;
+    final filesToUpload = <(File, String)>[];
+    for (final pf in picked) {
+      final path = pf.path;
+      if (path == null) continue;
+      final file = File(path);
+      totalBatchBytes += await file.length();
+      filesToUpload.add((file, pf.name));
+    }
+    if (filesToUpload.isEmpty) return;
+
     final settings = ref.read(settingsViewModelProvider);
-
     if (settings.confirmLargeFiles &&
-        sizeBytes > 10 * 1024 * 1024 &&
+        totalBatchBytes > 10 * 1024 * 1024 &&
         context.mounted) {
       final p = context.palette;
-      final mb = (sizeBytes / (1024 * 1024)).toStringAsFixed(1);
+      final mb = (totalBatchBytes / (1024 * 1024)).toStringAsFixed(1);
       final proceed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: p.surface,
           title: Text(
-            'Upload Large File?',
+            'Upload Large File(s)?',
             style: TextStyle(color: p.textPrimary, fontSize: 16),
           ),
           content: Text(
-            '${first.name} is $mb MB. Upload to current PC folder?',
+            '${filesToUpload.length} file(s) totaling $mb MB will upload with SHA-256 verification.',
             style: TextStyle(color: p.textSecondary, fontSize: 13),
           ),
           actions: [
@@ -119,17 +125,10 @@ class FileBrowserScreen extends ConsumerWidget {
       if (proceed != true) return;
     }
 
-    final ok = await ref
-        .read(filesViewModelProvider.notifier)
-        .uploadLocalFileToPc(file, first.name);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            ok ? 'Uploaded ${first.name} to PC.' : 'Upload failed for ${first.name}.',
-          ),
-        ),
-      );
+    final vm = ref.read(filesViewModelProvider.notifier);
+    vm.setTab(FilesTab.transfers);
+    for (final item in filesToUpload) {
+      unawaited(vm.uploadLocalFileToPc(item.$1, item.$2));
     }
   }
 
@@ -314,12 +313,13 @@ class FileBrowserScreen extends ConsumerWidget {
               liveSpeedLabel: state.liveSpeedLabel,
               onCancelMultiSelect: vm.cancelSelection,
               onSelectAll: vm.selectAll,
+              onDownloadSelected: vm.downloadSelected,
               onDeleteSelected: () => _confirmDelete(context, ref),
               onRefresh: vm.refreshCurrent,
-              onCreateFolder: state.breadcrumbs.isNotEmpty
+              onCreateFolder: state.breadcrumbs.length > 1
                   ? () => _showCreateFolderDialog(context, ref)
                   : null,
-              onUploadFile: state.breadcrumbs.isNotEmpty
+              onUploadFile: state.isConnected
                   ? () => _pickAndUploadFile(context, ref)
                   : null,
               isConnected: state.isConnected,
@@ -351,13 +351,17 @@ class FileBrowserScreen extends ConsumerWidget {
     FilesViewModel vm,
   ) {
     final p = context.palette;
-    if (state.breadcrumbs.isEmpty) {
+    if (state.breadcrumbs.length <= 1) {
       return SingleChildScrollView(
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         child: StorageOverview(
           drives: state.drives,
+          quickFolders: state.quickFolders,
           recentFiles: state.recentFiles,
+          isConnected: state.isConnected,
           onDriveTap: vm.openDrive,
+          onQuickFolderTap: vm.openQuickFolder,
+          onSendFilesToInbox: () => _pickAndUploadFile(context, ref),
           onRecentTap: (file) {
             if (file.type == FileType.folder) {
               vm.openDrive(file.path);
@@ -377,6 +381,7 @@ class FileBrowserScreen extends ConsumerWidget {
           onTapBreadcrumb: vm.navigateToBreadcrumb,
           onBack: vm.navigateBack,
         ),
+        _buildFilterAndSortBar(context, state, vm),
         Expanded(
           child: files.isEmpty
               ? Center(
@@ -578,6 +583,12 @@ class FileBrowserScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(width: 8),
+              IconButton(
+                icon: Icon(Icons.cleaning_services_outlined, color: p.textMuted, size: 18),
+                tooltip: 'Clear completed',
+                onPressed: vm.clearCompletedTransfers,
+              ),
             ],
           ),
         ),
@@ -598,11 +609,81 @@ class FileBrowserScreen extends ConsumerWidget {
                   }
                 },
                 onCancel: () => vm.cancelTransfer(transfer.id),
+                onAccept: transfer.state == TransferState.awaitingApproval
+                    ? () => vm.acceptIncomingOffer(transfer.id)
+                    : null,
+                onDecline: transfer.state == TransferState.awaitingApproval
+                    ? () => vm.declineIncomingOffer(transfer.id)
+                    : null,
+                onRetry: transfer.sourcePath != null
+                    ? () => vm.retryTransfer(transfer.id)
+                    : null,
               );
             },
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildFilterAndSortBar(
+    BuildContext context,
+    FilesState state,
+    FilesViewModel vm,
+  ) {
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: FileFilterKind.values.map((kind) {
+                  final selected = state.filterKind == kind;
+                  final label = switch (kind) {
+                    FileFilterKind.all => 'All',
+                    FileFilterKind.folders => 'Folders',
+                    FileFilterKind.media => 'Media',
+                    FileFilterKind.docs => 'Docs',
+                  };
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: selected ? p.primary : p.textSecondary,
+                        ),
+                      ),
+                      selected: selected,
+                      selectedColor: p.primaryTint,
+                      backgroundColor: p.surface,
+                      side: BorderSide(color: selected ? p.primary : p.border),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => vm.setFilterKind(kind),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+          PopupMenuButton<FileSortOption>(
+            color: p.surface,
+            icon: Icon(Icons.sort_rounded, color: p.textSecondary, size: 20),
+            tooltip: 'Sort files',
+            onSelected: vm.setSortOption,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: FileSortOption.nameAsc, child: Text('Name (A-Z)')),
+              PopupMenuItem(value: FileSortOption.sizeDesc, child: Text('Largest first')),
+              PopupMenuItem(value: FileSortOption.dateDesc, child: Text('Newest first')),
+              PopupMenuItem(value: FileSortOption.typeAsc, child: Text('Type')),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:cryptography/cryptography.dart' as crypto_pkg;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,11 +19,19 @@ import 'package:remote_app/presentation/touchpad/touchpad_viewmodel.dart';
 
 class _FakeNetworkService extends NetworkService {
   final List<String> sentPayloads = [];
+  final StreamController<IncomingFileOffer> offerController =
+      StreamController<IncomingFileOffer>.broadcast();
   NetworkState initial = const NetworkState();
   Future<String?> Function(String query)? onSendQuery;
 
   @override
-  NetworkState build() => initial;
+  NetworkState build() {
+    ref.onDispose(offerController.close);
+    return initial;
+  }
+
+  @override
+  Stream<IncomingFileOffer> get incomingFileOffers => offerController.stream;
 
   void emitState(NetworkState next) {
     state = next;
@@ -258,5 +268,73 @@ void main() {
     expect(state.transfers.first.state, TransferState.completed);
     expect(state.transfers.first.peakBytesPerSec, greaterThan(0));
     expect(state.transfers.first.peakSpeed, contains('/s'));
+  });
+
+  test('FilesViewModel verifies SHA-256 checksum, sorts/filters files, and handles manual PC push offers', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetworkService();
+    fakeNet.initial = const NetworkState(isConnected: true, connectedHost: 'Dev-PC');
+    final tempDir = await Directory.systemTemp.createTemp('propc_offer_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    final payload = Uint8List.fromList(List<int>.generate(4096, (i) => i & 0xFF));
+    final digest = await crypto_pkg.Sha256().hash(payload);
+    final goodHash = digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+    fakeNet.onSendQuery = (query) async {
+      if (query == 'FILE:INBOX') return r'C:\Users\Demo\Downloads\ProPcRemote';
+      if (query == 'FILE:QUICK') {
+        return '[{"name":"Inbox","path":"C:\\\\Users\\\\Demo\\\\Downloads\\\\ProPcRemote"}]';
+      }
+      if (query.startsWith('FILE:GETCHUNK:')) return base64Encode(payload);
+      if (query.startsWith('FILE:HASH:')) return goodHash;
+      return null;
+    };
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final vm = container.read(filesViewModelProvider.notifier);
+    vm.setDownloadsDirOverrideForTest(tempDir);
+
+    // Disable auto-receive so PC offer waits for user Accept
+    container.read(settingsViewModelProvider.notifier).toggleAutoReceivePcFiles(false);
+    expect(container.read(settingsViewModelProvider).autoReceivePcFiles, isFalse);
+
+    fakeNet.offerController.add(
+      IncomingFileOffer(
+        id: 'off_1',
+        fileName: 'build.zip',
+        pcPath: r'C:\Users\Demo\Desktop\build.zip',
+        sizeBytes: payload.length,
+        sha256: goodHash,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    var filesState = container.read(filesViewModelProvider);
+    expect(filesState.transfers.first.state, TransferState.awaitingApproval);
+
+    await vm.acceptIncomingOffer('off_1');
+    filesState = container.read(filesViewModelProvider);
+    expect(filesState.transfers.first.state, TransferState.completed);
+    expect(filesState.transfers.first.checksumVerified, isTrue);
+
+    // Sort & Filter checks
+    vm.seedFilesForTest(const [
+      MockFile(id: '1', name: 'z_photo.png', type: FileType.image, size: '2 KB', sizeBytes: 2000, modified: '2026-12-11', path: r'C:\z_photo.png'),
+      MockFile(id: '2', name: 'a_notes.pdf', type: FileType.document, size: '9 KB', sizeBytes: 9000, modified: '2026-12-10', path: r'C:\a_notes.pdf'),
+    ]);
+    vm.setSortOption(FileSortOption.sizeDesc);
+    expect(container.read(filesViewModelProvider).filteredFiles.first.name, 'a_notes.pdf');
+    vm.setFilterKind(FileFilterKind.media);
+    expect(container.read(filesViewModelProvider).filteredFiles.length, 1);
   });
 }

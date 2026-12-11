@@ -187,5 +187,79 @@ namespace ProPcRemote.Tests
                 server.Stop();
             }
         }
+
+        [Fact]
+        public async Task Loopback_PushFileOffers_SendsEncryptedFileOfferToClient()
+        {
+            string offerFile = Path.Combine(_tempDir, "shared_notes.txt");
+            await File.WriteAllTextAsync(offerFile, "ProPcRemote bidirectional transfer offer");
+
+            var pairing = new PairingService(_tempDir);
+            var server = new NetworkServer(tcpPort: 0, discoveryPort: 0, pairingService: pairing)
+            {
+                EnableFirewallRules = false,
+                EnableUdpDiscovery = false,
+            };
+            server.Start();
+            await Task.Delay(150);
+
+            try
+            {
+                using var mobileIdentity = new CryptoService();
+                string devId = "pixel-push-01";
+                string mobIdPub = Convert.ToBase64String(mobileIdentity.PublicKey);
+
+                using var tcp = new TcpClient();
+                await tcp.ConnectAsync("127.0.0.1", server.ActiveTcpPort);
+                using var stream = tcp.GetStream();
+                using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+
+                var wParts = (await reader.ReadLineAsync())!.Substring(9).Split(':');
+                using var mobEph = new CryptoService();
+                byte[] clientNonce = RandomNumberGenerator.GetBytes(16);
+                byte[] serverNonce = Convert.FromBase64String(wParts[2]);
+                byte[] salt = new byte[serverNonce.Length + clientNonce.Length];
+                Buffer.BlockCopy(serverNonce, 0, salt, 0, serverNonce.Length);
+                Buffer.BlockCopy(clientNonce, 0, salt, serverNonce.Length, clientNonce.Length);
+
+                mobEph.DeriveSessionKeys(Convert.FromBase64String(wParts[1]), salt, isServer: false);
+                string transcript = PairingService.BuildAuthTranscript(
+                    devId, mobIdPub, wParts[0], wParts[1], Convert.ToBase64String(mobEph.PublicKey),
+                    wParts[2], Convert.ToBase64String(clientNonce));
+                byte[] c2s = mobEph.ComputeProof("C2S", transcript, pairing.CurrentQrSecretBytes);
+
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(
+                    $"AUTH2:{devId}:Pixel:{mobIdPub}:{Convert.ToBase64String(mobEph.PublicKey)}:{Convert.ToBase64String(clientNonce)}:2:{Convert.ToBase64String(c2s)}\n"));
+
+                var readyParts = (await reader.ReadLineAsync())!.Split(':', 3);
+                Assert.True(mobEph.ValidateRxSeq(long.Parse(readyParts[1])));
+                _ = mobEph.DecryptPacket(long.Parse(readyParts[1]), Convert.FromBase64String(readyParts[2]));
+
+                var queued = await server.PushFileOffersAsync(new[] { offerFile });
+                Assert.Single(queued);
+
+                string? offerPlain = null;
+                for (int i = 0; i < 6; i++)
+                {
+                    string? srvLine = await reader.ReadLineAsync();
+                    if (srvLine == null) break;
+                    var p = srvLine.Split(':', 3);
+                    long seq = long.Parse(p[1]);
+                    Assert.True(mobEph.ValidateRxSeq(seq));
+                    string dec = Encoding.UTF8.GetString(mobEph.DecryptPacket(seq, Convert.FromBase64String(p[2])));
+                    if (dec.StartsWith("FILE_OFFER:", StringComparison.Ordinal))
+                    {
+                        offerPlain = dec;
+                        break;
+                    }
+                }
+                Assert.NotNull(offerPlain);
+                Assert.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("shared_notes.txt")), offerPlain);
+            }
+            finally
+            {
+                server.Stop();
+            }
+        }
     }
 }

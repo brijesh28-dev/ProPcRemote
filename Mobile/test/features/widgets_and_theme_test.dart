@@ -187,5 +187,56 @@ void main() {
 
     expect(find.byKey(const ValueKey('transfers_tab_live_dot')), findsOneWidget);
     expect(find.textContaining('14.5 MB/s'), findsOneWidget);
+
+    // Verify TransferCard displays SHA-256 verified badge and awaitingApproval Accept/Decline actions
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: Column(
+            children: [
+              const TransferCard(
+                transfer: MockTransfer(
+                  id: 't_verified',
+                  fileName: 'done.zip',
+                  isUpload: false,
+                  totalSize: '5.0 MB',
+                  totalBytes: 5242880,
+                  progress: 1.0,
+                  speed: 'Avg 12.0 MB/s',
+                  peakBytesPerSec: 15000000,
+                  peakSpeed: '14.3 MB/s',
+                  checksumVerified: true,
+                  state: TransferState.completed,
+                ),
+                onPauseResume: _noop,
+                onCancel: _noop,
+              ),
+              TransferCard(
+                transfer: const MockTransfer(
+                  id: 't_offer',
+                  fileName: 'incoming.pdf',
+                  isUpload: false,
+                  totalSize: '1.0 MB',
+                  totalBytes: 1048576,
+                  progress: 0.0,
+                  speed: 'Waiting approval',
+                  state: TransferState.awaitingApproval,
+                ),
+                onPauseResume: _noop,
+                onCancel: _noop,
+                onAccept: _noop,
+                onDecline: _noop,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('SHA-256'), findsOneWidget);
+    expect(find.text('Accept'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
   });
 }
+
+void _noop() {}

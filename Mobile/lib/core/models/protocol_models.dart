@@ -228,6 +228,36 @@ class QrPairingPayload {
 }
 
 @immutable
+class IncomingFileOffer {
+  final String id;
+  final String fileName;
+  final String pcPath;
+  final int sizeBytes;
+  final String sha256;
+
+  const IncomingFileOffer({
+    required this.id,
+    required this.fileName,
+    required this.pcPath,
+    required this.sizeBytes,
+    this.sha256 = '',
+  });
+}
+
+@immutable
+class PcQuickFolder {
+  final String name;
+  final String path;
+
+  const PcQuickFolder({required this.name, required this.path});
+
+  factory PcQuickFolder.fromJson(Map<String, dynamic> json) => PcQuickFolder(
+        name: json['name'] as String? ?? 'Folder',
+        path: json['path'] as String? ?? '',
+      );
+}
+
+@immutable
 class NetworkState {
   final bool isConnected;
   final bool isDiscovering;

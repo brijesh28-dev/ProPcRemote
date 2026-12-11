@@ -22,6 +22,8 @@ namespace ProPcRemote.Backend
         public bool AllowInput { get; set; } = true;
         public bool AllowFileAccess { get; set; } = true;
         public bool AllowPowerControls { get; set; } = true;
+        public string ReceiveFolder { get; set; } = string.Empty;
+        public bool AutoAcceptUploads { get; set; } = true;
     }
 
     /// <summary>
@@ -41,6 +43,8 @@ namespace ProPcRemote.Backend
         public static bool AllowInput { get; private set; } = true;
         public static bool AllowFileAccess { get; private set; } = true;
         public static bool AllowPowerControls { get; private set; } = true;
+        public static string ReceiveFolder { get; private set; } = string.Empty;
+        public static bool AutoAcceptUploads { get; private set; } = true;
 
         public static void Initialize()
         {
@@ -55,6 +59,8 @@ namespace ProPcRemote.Backend
             AllowInput = record.AllowInput;
             AllowFileAccess = record.AllowFileAccess;
             AllowPowerControls = record.AllowPowerControls;
+            ReceiveFolder = record.ReceiveFolder;
+            AutoAcceptUploads = record.AutoAcceptUploads;
 
             SyncStaticPolicies();
             ApplyTheme(mode, persist: false);
@@ -101,6 +107,19 @@ namespace ProPcRemote.Backend
             if (persist) SaveSettings();
         }
 
+        public static void SetReceiveFolder(string path, bool persist = true)
+        {
+            ReceiveFolder = path?.Trim() ?? string.Empty;
+            SyncStaticPolicies();
+            if (persist) SaveSettings();
+        }
+
+        public static void SetAutoAcceptUploads(bool enabled, bool persist = true)
+        {
+            AutoAcceptUploads = enabled;
+            if (persist) SaveSettings();
+        }
+
         private static void SyncStaticPolicies()
         {
             CommandDispatcher.SafeModeEnabled = SafeMode;
@@ -108,6 +127,7 @@ namespace ProPcRemote.Backend
             CommandDispatcher.AllowFileAccess = AllowFileAccess;
             CommandDispatcher.AllowPowerControls = AllowPowerControls;
             SystemController.RestrictFilesToUserProfile = RestrictFilesToUserProfile;
+            SystemController.CustomReceiveInbox = string.IsNullOrWhiteSpace(ReceiveFolder) ? null : ReceiveFolder;
         }
 
         public static void ApplyTheme(AppThemeMode mode, bool persist = true)
@@ -175,7 +195,9 @@ namespace ProPcRemote.Backend
                     RestrictFilesToUserProfile = RestrictFilesToUserProfile,
                     AllowInput = AllowInput,
                     AllowFileAccess = AllowFileAccess,
-                    AllowPowerControls = AllowPowerControls
+                    AllowPowerControls = AllowPowerControls,
+                    ReceiveFolder = ReceiveFolder,
+                    AutoAcceptUploads = AutoAcceptUploads
                 };
                 File.WriteAllText(SettingsPath, JsonSerializer.Serialize(record));
             }

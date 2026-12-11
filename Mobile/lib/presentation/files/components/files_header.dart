@@ -14,6 +14,7 @@ class FilesHeader extends StatelessWidget {
   final String liveSpeedLabel;
   final VoidCallback onCancelMultiSelect;
   final VoidCallback onSelectAll;
+  final VoidCallback? onDownloadSelected;
   final VoidCallback onDeleteSelected;
   final VoidCallback onRefresh;
   final VoidCallback? onCreateFolder;
@@ -34,6 +35,7 @@ class FilesHeader extends StatelessWidget {
     this.liveSpeedLabel = '',
     required this.onCancelMultiSelect,
     required this.onSelectAll,
+    this.onDownloadSelected,
     required this.onDeleteSelected,
     required this.onRefresh,
     this.onCreateFolder,
@@ -77,6 +79,12 @@ class FilesHeader extends StatelessWidget {
               tooltip: 'Select All',
               onPressed: onSelectAll,
             ),
+            if (currentTab == FilesTab.pc && onDownloadSelected != null)
+              IconButton(
+                icon: Icon(Icons.download_rounded, color: p.primary),
+                tooltip: 'Download Selected',
+                onPressed: selectedCount > 0 ? onDownloadSelected : null,
+              ),
             IconButton(
               icon: Icon(Icons.delete_outline_rounded, color: p.error),
               tooltip: 'Delete Selected',

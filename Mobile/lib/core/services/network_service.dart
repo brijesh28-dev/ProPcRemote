@@ -53,6 +53,13 @@ class NetworkService extends Notifier<NetworkState> {
 
   int _nextReqId = 0;
   final Map<int, Completer<String?>> _pendingQueries = {};
+  final StreamController<IncomingFileOffer> _offerController =
+      StreamController<IncomingFileOffer>.broadcast();
+  final StreamController<String> _cancelledOfferController =
+      StreamController<String>.broadcast();
+
+  Stream<IncomingFileOffer> get incomingFileOffers => _offerController.stream;
+  Stream<String> get cancelledOfferIds => _cancelledOfferController.stream;
 
   static const int _discoveryPort = 45555;
   static const String _lastHostPrefKey = 'last_pc_host';
@@ -86,6 +93,8 @@ class NetworkService extends Notifier<NetworkState> {
       if (!c.isCompleted) c.complete(null);
     }
     _pendingQueries.clear();
+    unawaited(_offerController.close());
+    unawaited(_cancelledOfferController.close());
   }
 
   Future<void> _initIdentityAndPrefs() async {
@@ -693,6 +702,39 @@ class NetworkService extends Notifier<NetworkState> {
       return;
     }
 
+    if (line.startsWith('FILE_OFFER:')) {
+      final parts = line.substring(11).split('|');
+      if (parts.length >= 5) {
+        try {
+          final id = parts[0].trim();
+          final size = int.tryParse(parts[1].trim()) ?? 0;
+          final sha = parts[2].trim();
+          final pcPath = utf8.decode(base64Decode(parts[3].trim()));
+          final fileName = utf8.decode(base64Decode(parts[4].trim()));
+          if (id.isNotEmpty && pcPath.isNotEmpty && !_offerController.isClosed) {
+            _offerController.add(
+              IncomingFileOffer(
+                id: id,
+                fileName: fileName,
+                pcPath: pcPath,
+                sizeBytes: size,
+                sha256: sha,
+              ),
+            );
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+
+    if (line.startsWith('FILE_OFFER_CANCEL:')) {
+      final id = line.substring(18).trim();
+      if (id.isNotEmpty && !_cancelledOfferController.isClosed) {
+        _cancelledOfferController.add(id);
+      }
+      return;
+    }
+
     if (line.startsWith('RSP:')) {
       final rest = line.substring(4);
       final firstColon = rest.indexOf(':');
@@ -704,6 +746,14 @@ class NetworkService extends Notifier<NetworkState> {
           if (!completer.isCompleted) {
             if (payload.startsWith('FILE_LIST:')) {
               completer.complete(payload.substring(10));
+            } else if (payload.startsWith('FILE_INBOX:')) {
+              completer.complete(payload.substring(11));
+            } else if (payload.startsWith('FILE_QUICK:')) {
+              completer.complete(payload.substring(11));
+            } else if (payload.startsWith('FILE_HASH:')) {
+              completer.complete(payload.substring(10));
+            } else if (payload.startsWith('FILE_PARTSIZE:')) {
+              completer.complete(payload.substring(14));
             } else if (payload.startsWith('FILE_INFO:')) {
               completer.complete(payload.substring(10));
             } else if (payload.startsWith('FILE_DATA:')) {

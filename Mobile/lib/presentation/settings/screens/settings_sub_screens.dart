@@ -323,6 +323,14 @@ class FileTransferSettingsScreen extends ConsumerWidget {
         children: [
           const SettingsSectionTitle(title: 'Safety & Reliability'),
           SettingsRow.toggle(
+            icon: Icons.download_for_offline_outlined,
+            title: 'Auto-Receive PC Files',
+            description:
+                'Download pushed files automatically when dropped on PC (off = ask first)',
+            value: state.autoReceivePcFiles,
+            onChanged: vm.toggleAutoReceivePcFiles,
+          ),
+          SettingsRow.toggle(
             icon: Icons.upload_file_rounded,
             title: 'Confirm Large Uploads',
             description: 'Ask before uploading files larger than 10 MB',

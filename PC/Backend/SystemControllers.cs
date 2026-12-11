@@ -17,6 +17,7 @@ namespace ProPcRemote
     public static class SystemController
     {
         public static volatile bool RestrictFilesToUserProfile = false;
+        public static volatile string? CustomReceiveInbox = null;
 
         private const int MaxSingleFileBytes = 10 * 1024 * 1024;
         private const long MaxChunkedFileBytes = 512L * 1024 * 1024;
@@ -342,6 +343,128 @@ namespace ProPcRemote
             catch { return false; }
         }
 
+        public static string ResolveReceiveInboxPath()
+        {
+            string defaultInbox = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads",
+                "ProPcRemote");
+            string candidate = string.IsNullOrWhiteSpace(CustomReceiveInbox) ? defaultInbox : CustomReceiveInbox!;
+            if (!IsPathSafeForMutation(candidate, out string safePath))
+                safePath = defaultInbox;
+            try { Directory.CreateDirectory(safePath); } catch { }
+            return safePath;
+        }
+
+        public static string GetQuickFoldersJson()
+        {
+            try
+            {
+                var list = new List<object>
+                {
+                    new { name = "PC Inbox", path = ResolveReceiveInboxPath() },
+                };
+                void AddFolder(string label, Environment.SpecialFolder folder)
+                {
+                    string p = Environment.GetFolderPath(folder);
+                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p) && IsPathSafeForRead(p, out string safe))
+                        list.Add(new { name = label, path = safe });
+                }
+                string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                if (Directory.Exists(downloads) && IsPathSafeForRead(downloads, out string safeDl))
+                    list.Add(new { name = "Downloads", path = safeDl });
+                AddFolder("Desktop", Environment.SpecialFolder.DesktopDirectory);
+                AddFolder("Documents", Environment.SpecialFolder.MyDocuments);
+                AddFolder("Pictures", Environment.SpecialFolder.MyPictures);
+                return JsonSerializer.Serialize(list);
+            }
+            catch
+            {
+                return "[]";
+            }
+        }
+
+        public static string ComputeFileSha256Hex(string path)
+        {
+            try
+            {
+                if (!IsPathSafeForRead(path, out string full)) return "";
+                var info = new FileInfo(full);
+                if (!info.Exists || info.Length > MaxChunkedFileBytes) return "";
+                return ComputeStreamSha256Hex(full);
+            }
+            catch { return ""; }
+        }
+
+        private static string ComputeStreamSha256Hex(string filePath)
+        {
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024);
+            byte[] buf = new byte[1024 * 1024];
+            int read;
+            while ((read = fs.Read(buf, 0, buf.Length)) > 0)
+                sha.AppendData(buf, 0, read);
+            return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+        }
+
+        public static long GetPartialFileSize(string path)
+        {
+            try
+            {
+                if (!IsPathSafeForMutation(path, out string full)) return 0;
+                string partPath = full + ".propc.part";
+                var info = new FileInfo(partPath);
+                return info.Exists ? info.Length : 0;
+            }
+            catch { return 0; }
+        }
+
+        public static string GetUniqueDestinationPath(string desiredPath)
+        {
+            try
+            {
+                string full = Path.GetFullPath(desiredPath);
+                if (!File.Exists(full)) return full;
+                string? dir = Path.GetDirectoryName(full);
+                string stem = Path.GetFileNameWithoutExtension(full);
+                string ext = Path.GetExtension(full);
+                for (int i = 1; i < 10000; i++)
+                {
+                    string candidate = Path.Combine(dir ?? string.Empty, $"{stem} ({i}){ext}");
+                    if (!File.Exists(candidate)) return candidate;
+                }
+                return full;
+            }
+            catch { return desiredPath; }
+        }
+
+        public static bool CommitUploadedFileWithHash(string path, string expectedSha256Hex)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(expectedSha256Hex) || expectedSha256Hex.Length != 64)
+                    return false;
+                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
+
+                string partPath = fullPath + ".propc.part";
+                object partLock = _partFileLocks.GetOrAdd(partPath, _ => new object());
+                lock (partLock)
+                {
+                    if (!File.Exists(partPath)) return false;
+                    string actual = ComputeStreamSha256Hex(partPath);
+                    if (!string.Equals(actual, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return false;
+
+                    string? dir = Path.GetDirectoryName(fullPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.Move(partPath, fullPath, overwrite: true);
+                    _partFileLocks.TryRemove(partPath, out _);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
         public static string GetFileInfoJson(string path)
         {
             try
@@ -349,11 +472,15 @@ namespace ProPcRemote
                 if (!IsPathSafeForRead(path, out string full)) return "{}";
                 var info = new FileInfo(full);
                 if (!info.Exists) return "{}";
+                long partBytes = GetPartialFileSize(full);
+                string sha = info.Length <= 64 * 1024 * 1024 ? ComputeStreamSha256Hex(full) : "";
                 return JsonSerializer.Serialize(new
                 {
                     name = info.Name,
                     path = info.FullName,
                     sizeBytes = info.Length,
+                    partBytes,
+                    sha256 = sha,
                     modified = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
                 });
             }

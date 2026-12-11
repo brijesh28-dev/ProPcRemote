@@ -6,12 +6,18 @@ class TransferCard extends StatelessWidget {
   final MockTransfer transfer;
   final VoidCallback onPauseResume;
   final VoidCallback onCancel;
+  final VoidCallback? onAccept;
+  final VoidCallback? onDecline;
+  final VoidCallback? onRetry;
 
   const TransferCard({
     super.key,
     required this.transfer,
     required this.onPauseResume,
     required this.onCancel,
+    this.onAccept,
+    this.onDecline,
+    this.onRetry,
   });
 
   String _transferredText() {
@@ -31,17 +37,22 @@ class TransferCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isTransferring = transfer.state == TransferState.transferring;
+    final isTransferring = transfer.state == TransferState.transferring ||
+        transfer.state == TransferState.verifying;
+    final isAwaiting = transfer.state == TransferState.awaitingApproval;
     final isPaused = transfer.state == TransferState.paused;
     final isCompleted = transfer.state == TransferState.completed;
-    final isFailed = transfer.state == TransferState.failed;
+    final isFailed = transfer.state == TransferState.failed ||
+        transfer.state == TransferState.declined;
     final isCancelled = transfer.state == TransferState.cancelled;
 
     final Color accent = isCompleted
         ? p.success
         : (isFailed
             ? p.error
-            : (isPaused || isCancelled ? Colors.amberAccent : p.primary));
+            : (isAwaiting || isPaused || isCancelled
+                ? Colors.amberAccent
+                : p.primary));
 
     final hasPeak = transfer.peakBytesPerSec > 0 ||
         (transfer.peakSpeed.isNotEmpty && transfer.peakSpeed != '0 B/s');
@@ -54,7 +65,7 @@ class TransferCard extends StatelessWidget {
         border: Border.all(
           color: isTransferring
               ? const Color(0xFFFF3B30).withValues(alpha: 0.4)
-              : p.border,
+              : (isAwaiting ? Colors.amberAccent.withValues(alpha: 0.45) : p.border),
         ),
       ),
       child: Column(
@@ -79,7 +90,7 @@ class TransferCard extends StatelessWidget {
                       size: 18,
                     ),
                   ),
-                  if (isTransferring)
+                  if (isTransferring || isAwaiting)
                     Positioned(
                       right: -2,
                       top: -2,
@@ -114,13 +125,17 @@ class TransferCard extends StatelessWidget {
                     Text(
                       isCompleted
                           ? 'Completed (${transfer.totalSize}) · ${transfer.speed}'
-                          : (isFailed
-                              ? (transfer.errorMessage ?? 'Transfer failed')
-                              : (isCancelled
-                                  ? 'Cancelled'
-                                  : (isPaused
-                                      ? 'Paused · ${_transferredText()}'
-                                      : '${transfer.speed} · ${(transfer.progress * 100).round()}%'))),
+                          : (transfer.state == TransferState.declined
+                              ? 'Declined (${transfer.totalSize})'
+                              : (isFailed
+                                  ? (transfer.errorMessage ?? 'Transfer failed')
+                                  : (isCancelled
+                                      ? 'Cancelled'
+                                      : (isAwaiting
+                                          ? 'Incoming PC push (${transfer.totalSize})'
+                                          : (isPaused
+                                              ? 'Paused · ${_transferredText()}'
+                                              : '${transfer.speed} · ${(transfer.progress * 100).round()}%'))))),
                       style: TextStyle(
                         color: isFailed
                             ? p.error
@@ -137,7 +152,21 @@ class TransferCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isTransferring || isPaused) ...[
+              if (isAwaiting) ...[
+                TextButton(
+                  onPressed: onDecline,
+                  child: Text('Decline', style: TextStyle(color: p.error, fontSize: 12)),
+                ),
+                FilledButton(
+                  onPressed: onAccept,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                  ),
+                  child: const Text('Accept', style: TextStyle(fontSize: 12)),
+                ),
+              ] else if (isTransferring || isPaused) ...[
                 IconButton(
                   icon: Icon(
                     isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
@@ -152,11 +181,19 @@ class TransferCard extends StatelessWidget {
                 ),
               ] else if (isCompleted)
                 Icon(Icons.check_circle_rounded, color: p.success, size: 20)
-              else if (isFailed)
-                Icon(Icons.error_outline_rounded, color: p.error, size: 20),
+              else if (isFailed || isCancelled) ...[
+                if (onRetry != null)
+                  IconButton(
+                    icon: Icon(Icons.refresh_rounded, color: p.primary, size: 20),
+                    tooltip: 'Retry transfer',
+                    onPressed: onRetry,
+                  ),
+                if (isFailed)
+                  Icon(Icons.error_outline_rounded, color: p.error, size: 20),
+              ],
             ],
           ),
-          if (!isCompleted && !isCancelled) ...[
+          if (!isCompleted && !isCancelled && !isAwaiting) ...[
             const SizedBox(height: 12),
             ClipRRect(
               borderRadius: BorderRadius.circular(2),
@@ -168,21 +205,44 @@ class TransferCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-          ] else if (hasPeak)
+          ] else if (hasPeak || transfer.checksumVerified)
             const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              if (!isCompleted && !isCancelled)
-                Text(
-                  _transferredText(),
-                  style: TextStyle(color: p.textDisabled, fontSize: 11),
-                )
-              else
-                Text(
-                  transfer.isUpload ? 'Upload to PC' : 'Saved to Phone',
+              Expanded(
+                child: Text(
+                  !isCompleted && !isCancelled && !isAwaiting
+                      ? _transferredText()
+                      : (transfer.isUpload ? 'Upload to PC' : 'Saved to Phone'),
                   style: TextStyle(color: p.textDisabled, fontSize: 11),
                 ),
+              ),
+              if (transfer.checksumVerified) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: p.success.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: p.success.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.verified_user_outlined, size: 11, color: p.success),
+                      const SizedBox(width: 4),
+                      Text(
+                        'SHA-256',
+                        style: TextStyle(
+                          color: p.success,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (hasPeak)
                 Container(
                   padding: const EdgeInsets.symmetric(

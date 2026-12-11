@@ -20,13 +20,18 @@ namespace ProPcRemote
 
         private readonly Action<string, string> _sendResponse;
         private readonly Action<string>? _log;
+        private readonly TransferManager? _transfers;
         private readonly ConcurrentDictionary<string, Channel<(string? ReqId, string Line)>> _inputQueues = new();
         private readonly CancellationTokenSource _cts = new();
 
-        public CommandDispatcher(Action<string, string> sendResponse, Action<string>? log = null)
+        public CommandDispatcher(
+            Action<string, string> sendResponse,
+            Action<string>? log = null,
+            TransferManager? transferManager = null)
         {
             _sendResponse = sendResponse;
             _log = log;
+            _transfers = transferManager;
         }
 
         public void Dispatch(string clientId, string rawLine)
@@ -273,8 +278,16 @@ namespace ProPcRemote
                     {
                         case "LIST":
                             return "RSP:FILE_LIST:" + SystemController.ListDirectory(parts.Length == 3 ? parts[2] : "");
+                        case "INBOX":
+                            return "RSP:FILE_INBOX:" + SystemController.ResolveReceiveInboxPath();
+                        case "QUICK":
+                            return "RSP:FILE_QUICK:" + SystemController.GetQuickFoldersJson();
                         case "INFO":
                             return "RSP:FILE_INFO:" + (parts.Length == 3 ? SystemController.GetFileInfoJson(parts[2]) : "{}");
+                        case "HASH":
+                            return "RSP:FILE_HASH:" + (parts.Length == 3 ? SystemController.ComputeFileSha256Hex(parts[2]) : "");
+                        case "PARTSIZE":
+                            return "RSP:FILE_PARTSIZE:" + (parts.Length == 3 ? SystemController.GetPartialFileSize(parts[2]).ToString() : "0");
                         case "GET":
                             return "RSP:FILE_DATA:" + (parts.Length == 3 ? SystemController.ReadFileBase64(parts[2]) : "");
                         case "GETCHUNK":
@@ -282,7 +295,20 @@ namespace ProPcRemote
                             {
                                 var gp = parts[2].Split('|', 3);
                                 if (gp.Length == 3 && long.TryParse(gp[1], out long off) && int.TryParse(gp[2], out int len))
-                                    return "RSP:FILE_CHUNK:" + SystemController.ReadFileChunkBase64(gp[0], off, len);
+                                {
+                                    string chunkB64 = SystemController.ReadFileChunkBase64(gp[0], off, len);
+                                    if (!string.IsNullOrEmpty(chunkB64))
+                                    {
+                                        try
+                                        {
+                                            var fi = new System.IO.FileInfo(gp[0]);
+                                            int decodedLen = EstimateBase64ByteLength(chunkB64);
+                                            _transfers?.RecordOutboundChunk(gp[0], fi.Exists ? fi.Length : off + decodedLen, off, decodedLen);
+                                        }
+                                        catch { }
+                                    }
+                                    return "RSP:FILE_CHUNK:" + chunkB64;
+                                }
                             }
                             return "RSP:ERROR:GETCHUNK_FAILED";
                         case "PUT":
@@ -295,7 +321,11 @@ namespace ProPcRemote
                             {
                                 var pp = parts[2].Split('|', 2);
                                 if (pp.Length == 2 && SystemController.WriteFileBase64(pp[0], pp[1]))
+                                {
+                                    int decodedLen = EstimateBase64ByteLength(pp[1]);
+                                    _transfers?.RecordInboundChunk(pp[0], 0, decodedLen, isFinal: true, knownTotal: decodedLen);
                                     return "RSP:OK";
+                                }
                             }
                             return "RSP:ERROR:PUT_FAILED";
                         case "PUTCHUNK":
@@ -310,9 +340,47 @@ namespace ProPcRemote
                                 if (pcp.Length == 4 &&
                                     long.TryParse(pcp[1], out long off) &&
                                     SystemController.WriteFileChunkBase64(pcp[0], off, pcp[3], pcp[2] == "1"))
+                                {
+                                    int decodedLen = EstimateBase64ByteLength(pcp[3]);
+                                    _transfers?.RecordInboundChunk(pcp[0], off, decodedLen, isFinal: pcp[2] == "1");
                                     return "RSP:OK";
+                                }
                             }
                             return "RSP:ERROR:PUTCHUNK_FAILED";
+                        case "PUTDONE":
+                            if (SafeModeEnabled)
+                            {
+                                _log?.Invoke("SAFE_MODE blocked FILE:PUTDONE");
+                                return "RSP:BLOCKED:SAFE_MODE";
+                            }
+                            if (parts.Length == 3)
+                            {
+                                var pd = parts[2].Split('|', 2);
+                                if (pd.Length == 2 && SystemController.CommitUploadedFileWithHash(pd[0], pd[1]))
+                                {
+                                    long len = 0;
+                                    try { len = new System.IO.FileInfo(pd[0]).Length; } catch { }
+                                    _transfers?.CompleteInbound(pd[0], len, verified: true, sha256: pd[1]);
+                                    return "RSP:OK";
+                                }
+                                if (pd.Length >= 1)
+                                    _transfers?.CompleteInbound(pd[0], 0, verified: false, errorMessage: "SHA-256 verification failed");
+                            }
+                            return "RSP:ERROR:HASH_MISMATCH";
+                        case "TRANSFER_ACK":
+                            if (parts.Length == 3)
+                            {
+                                var ta = parts[2].Split('|', 5);
+                                if (ta.Length >= 2)
+                                {
+                                    long.TryParse(ta.Length > 2 ? ta[2] : "0", out long done);
+                                    double.TryParse(ta.Length > 3 ? ta[3] : "0", System.Globalization.CultureInfo.InvariantCulture, out double bps);
+                                    double.TryParse(ta.Length > 4 ? ta[4] : "0", System.Globalization.CultureInfo.InvariantCulture, out double peak);
+                                    _transfers?.SyncOfferAck(ta[0], ta[1], done, bps, peak);
+                                    return "RSP:OK";
+                                }
+                            }
+                            return "RSP:ERROR:TRANSFER_ACK_FAILED";
                         case "OPEN":
                             if (parts.Length == 3 && SystemController.OpenFile(parts[2], SafeModeEnabled))
                                 return "RSP:OK";
@@ -380,6 +448,13 @@ namespace ProPcRemote
             }
 
             return "RSP:UNKNOWN";
+        }
+
+        private static int EstimateBase64ByteLength(string b64)
+        {
+            if (string.IsNullOrEmpty(b64)) return 0;
+            int pad = b64.EndsWith("==", StringComparison.Ordinal) ? 2 : (b64.EndsWith('=') ? 1 : 0);
+            return Math.Max(0, (b64.Length / 4) * 3 - pad);
         }
 
         private static bool IsPowerCommand(PcCommand command) =>

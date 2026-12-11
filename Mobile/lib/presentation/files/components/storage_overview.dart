@@ -1,19 +1,28 @@
 import 'package:flutter/material.dart';
+import '../../../core/models/protocol_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
 class StorageOverview extends StatelessWidget {
   final List<MockDrive> drives;
+  final List<PcQuickFolder> quickFolders;
   final List<MockFile> recentFiles;
+  final bool isConnected;
   final Function(String driveLetter) onDriveTap;
+  final Function(PcQuickFolder folder) onQuickFolderTap;
   final Function(MockFile file) onRecentTap;
+  final VoidCallback? onSendFilesToInbox;
 
   const StorageOverview({
     super.key,
     required this.drives,
+    this.quickFolders = const [],
     required this.recentFiles,
+    this.isConnected = false,
     required this.onDriveTap,
+    required this.onQuickFolderTap,
     required this.onRecentTap,
+    this.onSendFilesToInbox,
   });
 
   @override
@@ -22,6 +31,116 @@ class StorageOverview extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (isConnected && onSendFilesToInbox != null) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Material(
+              color: p.primaryTint,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: p.primary.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onSendFilesToInbox,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(
+                    children: [
+                      Icon(Icons.upload_file_rounded, color: p.primary, size: 22),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Send Files to PC Inbox',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              'Pick single or multiple phone files · SHA-256 verified',
+                              style: TextStyle(color: p.textSecondary, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: p.primary, size: 20),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+
+        if (quickFolders.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            child: Text(
+              'QUICK ACCESS',
+              style: TextStyle(
+                color: p.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.0,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              scrollDirection: Axis.horizontal,
+              itemCount: quickFolders.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final folder = quickFolders[index];
+                final icon = switch (folder.name.toLowerCase()) {
+                  'pc inbox' => Icons.inbox_rounded,
+                  'downloads' => Icons.download_rounded,
+                  'desktop' => Icons.desktop_windows_rounded,
+                  'pictures' => Icons.photo_library_outlined,
+                  _ => Icons.folder_special_rounded,
+                };
+                return Material(
+                  color: p.surface,
+                  shape: RoundedRectangleBorder(
+                    side: BorderSide(color: p.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => onQuickFolderTap(folder),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          Icon(icon, size: 16, color: p.primary),
+                          const SizedBox(width: 7),
+                          Text(
+                            folder.name,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Text(

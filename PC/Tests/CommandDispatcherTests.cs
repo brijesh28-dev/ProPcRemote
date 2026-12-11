@@ -73,5 +73,47 @@ namespace ProPcRemote.Tests
             Assert.Contains(responses, m => m.StartsWith("RSP:11:BLOCKED:FILES_DISABLED"));
             Assert.Contains(responses, m => m.StartsWith("RSP:12:BLOCKED:POWER_DISABLED"));
         }
+
+        [Fact]
+        public async Task ExtendedFileCommands_InboxQuickHashAndPutDone_RouteCleanly()
+        {
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProPcRemote_Disp_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempDir);
+            try
+            {
+                string filePath = System.IO.Path.Combine(tempDir, "doc.txt");
+                byte[] payload = System.Text.Encoding.UTF8.GetBytes("hello protocol v2 transfer");
+                string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+                string b64 = Convert.ToBase64String(payload);
+
+                var tm = new TransferManager();
+                var responses = new ConcurrentBag<string>();
+                using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m), transferManager: tm);
+
+                dispatcher.Dispatch("c1", "REQ:20:FILE:INBOX");
+                dispatcher.Dispatch("c1", "REQ:21:FILE:QUICK");
+                dispatcher.Dispatch("c1", $"REQ:22:FILE:PUTCHUNK:{filePath}|0|0|{b64}");
+                await Task.Delay(200);
+
+                dispatcher.Dispatch("c1", $"REQ:23:FILE:PARTSIZE:{filePath}");
+                dispatcher.Dispatch("c1", $"REQ:24:FILE:PUTDONE:{filePath}|{sha}");
+                await Task.Delay(200);
+
+                dispatcher.Dispatch("c1", $"REQ:25:FILE:HASH:{filePath}");
+                await Task.Delay(200);
+
+                Assert.Contains(responses, m => m.StartsWith("RSP:20:FILE_INBOX:"));
+                Assert.Contains(responses, m => m.StartsWith("RSP:21:FILE_QUICK:["));
+                Assert.Contains(responses, m => m.Trim() == "RSP:22:OK");
+                Assert.Contains(responses, m => m.Trim() == $"RSP:23:FILE_PARTSIZE:{payload.Length}");
+                Assert.Contains(responses, m => m.Trim() == "RSP:24:OK");
+                Assert.Contains(responses, m => m.Trim() == $"RSP:25:FILE_HASH:{sha}");
+                Assert.Contains(tm.GetSnapshot(), t => t.FullPath.Equals(filePath, StringComparison.OrdinalIgnoreCase) && t.ChecksumVerified);
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
     }
 }
