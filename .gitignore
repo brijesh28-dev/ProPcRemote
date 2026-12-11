@@ -23,6 +23,7 @@ output/
 Release/
 Mobile/flutter_*.png
 Mobile/hybrid-master-loop-prompt.md
+Mobile/rank_report.md
 
 # ── .NET / Visual Studio / MSBuild ──────────────────────────────────────────
 bin/
