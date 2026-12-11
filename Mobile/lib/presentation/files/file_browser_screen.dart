@@ -1,0 +1,571 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart' as fp;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/providers/app_providers.dart';
+import '../../core/theme/app_colors.dart';
+import '../common/offline_banner.dart';
+import '../settings/settings_viewmodel.dart';
+import 'files_viewmodel.dart';
+import 'components/files_header.dart';
+import 'components/storage_overview.dart';
+import 'components/breadcrumb_bar.dart';
+import 'components/file_list_item.dart';
+import 'components/transfer_card.dart';
+import 'components/file_action_sheet.dart';
+
+class FileBrowserScreen extends ConsumerWidget {
+  const FileBrowserScreen({super.key});
+
+  Future<void> _showCreateFolderDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final p = context.palette;
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: Text(
+          'Create Folder',
+          style: TextStyle(color: p.textPrimary, fontSize: 16),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: TextStyle(color: p.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'Folder name',
+            hintStyle: TextStyle(color: p.textDisabled),
+            filled: true,
+            fillColor: p.surfaceInset,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: p.border),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: p.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    final ok = await ref.read(filesViewModelProvider.notifier).createNewFolder(name);
+    if (context.mounted && !ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not create folder on PC.')),
+      );
+    }
+  }
+
+  Future<void> _pickAndUploadFile(BuildContext context, WidgetRef ref) async {
+    final picked = await fp.FilePicker.pickFiles();
+    if (picked.isEmpty) return;
+    final first = picked.first;
+    final path = first.path;
+    if (path == null) return;
+
+    final file = File(path);
+    final sizeBytes = await file.length();
+    final settings = ref.read(settingsViewModelProvider);
+
+    if (settings.confirmLargeFiles &&
+        sizeBytes > 10 * 1024 * 1024 &&
+        context.mounted) {
+      final p = context.palette;
+      final mb = (sizeBytes / (1024 * 1024)).toStringAsFixed(1);
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          title: Text(
+            'Upload Large File?',
+            style: TextStyle(color: p.textPrimary, fontSize: 16),
+          ),
+          content: Text(
+            '${first.name} is $mb MB. Upload to current PC folder?',
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Upload'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) return;
+    }
+
+    final ok = await ref
+        .read(filesViewModelProvider.notifier)
+        .uploadLocalFileToPc(file, first.name);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok ? 'Uploaded ${first.name} to PC.' : 'Upload failed for ${first.name}.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showRenameDialog(
+    BuildContext context,
+    WidgetRef ref,
+    MockFile file,
+  ) async {
+    final p = context.palette;
+    final controller = TextEditingController(text: file.name);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: Text(
+          'Rename',
+          style: TextStyle(color: p.textPrimary, fontSize: 16),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: TextStyle(color: p.textPrimary),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: p.surfaceInset,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: p.border),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: p.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (newName == null || newName.isEmpty || newName == file.name) return;
+    await ref.read(filesViewModelProvider.notifier).renameFile(file.id, newName);
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref, {
+    MockFile? singleFile,
+  }) async {
+    final p = context.palette;
+    final settings = ref.read(settingsViewModelProvider);
+    final vm = ref.read(filesViewModelProvider.notifier);
+    final state = ref.read(filesViewModelProvider);
+
+    final count = singleFile != null ? 1 : state.selectedFileIds.length;
+    if (count == 0) return;
+
+    if (settings.confirmDangerousActions) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          title: Text(
+            singleFile != null
+                ? 'Delete ${singleFile.name}?'
+                : 'Delete $count item(s)?',
+            style: TextStyle(color: p.textPrimary, fontSize: 16),
+          ),
+          content: Text(
+            'This will permanently remove the selected item(s).',
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.error,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      if (settings.biometricEnabled) {
+        final authed = await ref
+            .read(biometricAuthProvider)
+            .authenticate(reason: 'Confirm file deletion');
+        if (!authed) return;
+      }
+    }
+
+    if (singleFile != null && !state.selectedFileIds.contains(singleFile.id)) {
+      vm.toggleMultiSelect(singleFile.id);
+    }
+    await vm.deleteSelected();
+  }
+
+  void _showFileDetails(BuildContext context, MockFile file) {
+    final p = context.palette;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: Text(
+          'File Details',
+          style: TextStyle(color: p.textPrimary, fontSize: 16),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _detailRow(p, 'Name', file.name),
+            _detailRow(p, 'Type', file.type.name.toUpperCase()),
+            _detailRow(p, 'Size', '${file.size} (${file.sizeBytes} bytes)'),
+            _detailRow(p, 'Modified', file.modified),
+            _detailRow(p, 'Path', file.path),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Close', style: TextStyle(color: p.primary)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(AppPalette p, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: p.textMuted, fontSize: 11)),
+          SelectableText(
+            value,
+            style: TextStyle(color: p.textPrimary, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final state = ref.watch(filesViewModelProvider);
+    final vm = ref.read(filesViewModelProvider.notifier);
+
+    final activeTransfers = state.transfers
+        .where(
+          (t) =>
+              t.state == TransferState.transferring ||
+              t.state == TransferState.queued ||
+              t.state == TransferState.paused,
+        )
+        .length;
+
+    return Scaffold(
+      backgroundColor: p.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            const OfflineConnectionBanner(),
+            FilesHeader(
+              currentTab: state.currentTab,
+              onTabChanged: vm.setTab,
+              searchQuery: state.searchQuery,
+              onSearchChanged: vm.updateSearch,
+              isMultiSelect: state.isMultiSelect,
+              selectedCount: state.selectedFileIds.length,
+              activeTransferCount: activeTransfers,
+              onCancelMultiSelect: vm.cancelSelection,
+              onSelectAll: vm.selectAll,
+              onDeleteSelected: () => _confirmDelete(context, ref),
+              onRefresh: vm.refreshCurrent,
+              onCreateFolder: state.breadcrumbs.isNotEmpty
+                  ? () => _showCreateFolderDialog(context, ref)
+                  : null,
+              onUploadFile: state.breadcrumbs.isNotEmpty
+                  ? () => _pickAndUploadFile(context, ref)
+                  : null,
+              isConnected: state.isConnected,
+              connectedHost: state.connectedHost,
+            ),
+            if (state.isLoadingFolder)
+              LinearProgressIndicator(
+                minHeight: 2,
+                backgroundColor: p.surface,
+                color: p.primary,
+              ),
+            Expanded(
+              child: switch (state.currentTab) {
+                FilesTab.pc => _buildPcView(context, ref, state, vm),
+                FilesTab.phone => _buildPhoneView(context, ref, state, vm),
+                FilesTab.transfers => _buildTransfersView(context, state, vm),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPcView(
+    BuildContext context,
+    WidgetRef ref,
+    FilesState state,
+    FilesViewModel vm,
+  ) {
+    final p = context.palette;
+    if (state.breadcrumbs.isEmpty) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.only(top: 12, bottom: 24),
+        child: StorageOverview(
+          drives: state.drives,
+          recentFiles: state.recentFiles,
+          onDriveTap: vm.openDrive,
+          onRecentTap: (file) {
+            if (file.type == FileType.folder) {
+              vm.openDrive(file.path);
+            } else {
+              vm.downloadPcFile(file);
+            }
+          },
+        ),
+      );
+    }
+
+    final files = state.filteredFiles;
+    return Column(
+      children: [
+        BreadcrumbBar(
+          breadcrumbs: state.breadcrumbs,
+          onTapBreadcrumb: vm.navigateToBreadcrumb,
+          onBack: vm.navigateBack,
+        ),
+        Expanded(
+          child: files.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.folder_open_rounded,
+                        color: p.textDisabled,
+                        size: 46,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        state.searchQuery.isNotEmpty
+                            ? 'No files match "${state.searchQuery}"'
+                            : 'This folder is empty',
+                        style: TextStyle(color: p.textMuted, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: files.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final file = files[index];
+                    final isSelected = state.selectedFileIds.contains(file.id);
+                    return FileListItem(
+                      file: file,
+                      isSelected: isSelected,
+                      isMultiSelect: state.isMultiSelect,
+                      onTap: () {
+                        if (state.isMultiSelect) {
+                          vm.toggleMultiSelect(file.id);
+                        } else if (file.type == FileType.folder) {
+                          vm.openFolder(file.name);
+                        } else {
+                          _showActionSheet(context, ref, vm, file, false);
+                        }
+                      },
+                      onLongPress: () => vm.toggleMultiSelect(file.id),
+                      onMoreTap: () =>
+                          _showActionSheet(context, ref, vm, file, false),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhoneView(
+    BuildContext context,
+    WidgetRef ref,
+    FilesState state,
+    FilesViewModel vm,
+  ) {
+    final p = context.palette;
+    final files = state.filteredFiles;
+    if (files.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.phone_android_rounded,
+                color: p.textDisabled,
+                size: 46,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'No downloaded files yet.\nDownload files from PC Drives to access them here.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.textMuted, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.upload_file_rounded, size: 18),
+                label: const Text('Pick & Upload Any Phone File'),
+                onPressed: state.isConnected && state.breadcrumbs.isNotEmpty
+                    ? () => _pickAndUploadFile(context, ref)
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: files.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final file = files[index];
+        return FileListItem(
+          file: file,
+          isSelected: false,
+          isMultiSelect: false,
+          onTap: () => _showActionSheet(context, ref, vm, file, true),
+          onLongPress: () => _showActionSheet(context, ref, vm, file, true),
+          onMoreTap: () => _showActionSheet(context, ref, vm, file, true),
+        );
+      },
+    );
+  }
+
+  Widget _buildTransfersView(
+    BuildContext context,
+    FilesState state,
+    FilesViewModel vm,
+  ) {
+    final p = context.palette;
+    if (state.transfers.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.swap_horiz_rounded, color: p.textDisabled, size: 46),
+            const SizedBox(height: 10),
+            Text(
+              'No file transfers yet',
+              style: TextStyle(color: p.textMuted, fontSize: 14),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: state.transfers.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final transfer = state.transfers[index];
+        return TransferCard(
+          transfer: transfer,
+          onPauseResume: () {
+            if (transfer.state == TransferState.paused) {
+              vm.resumeTransfer(transfer.id);
+            } else {
+              vm.pauseTransfer(transfer.id);
+            }
+          },
+          onCancel: () => vm.cancelTransfer(transfer.id),
+        );
+      },
+    );
+  }
+
+  void _showActionSheet(
+    BuildContext context,
+    WidgetRef ref,
+    FilesViewModel vm,
+    MockFile file,
+    bool isPhoneFile,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => FileActionSheet(
+        file: file,
+        isPhoneFile: isPhoneFile,
+        onOpen: () => vm.openFile(file.id),
+        onDownload: isPhoneFile
+            ? null
+            : () {
+                vm.downloadPcFile(file);
+                vm.setTab(FilesTab.transfers);
+              },
+        onUploadToPc: isPhoneFile
+            ? () {
+                vm.uploadLocalFileToPc(File(file.path), file.name);
+                vm.setTab(FilesTab.transfers);
+              }
+            : null,
+        onFavorite: () => vm.toggleFavorite(file.id),
+        onRename: () => _showRenameDialog(context, ref, file),
+        onDetails: () => _showFileDetails(context, file),
+        onDelete: () => _confirmDelete(context, ref, singleFile: file),
+      ),
+    );
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "skills": {
+    "flutter-architecture": {
+      "commit": "e073e5ea10c963d2c52ab1e423bd314c28a56154",
+      "computedHash": "1c87692b9e17c09a5ca2628959d1f6f5c1eb9182a53f73869fa8e72b65346838",
+      "installMode": "copy",
+      "skillPath": "skills/flutter-architecture/SKILL.md",
+      "source": "zakariaf/Flutter-Skills",
+      "sourceType": "github"
+    },
+    "microsoft-docs": {
+      "commit": "97ff865966d669c47be27703977f30df64d3533b",
+      "computedHash": "ab0f71e078ec443d80314fd7b7adbeb566d24247ed3b76e6134d164e65d9b6e4",
+      "installMode": "copy",
+      "skillPath": ".github/skills/microsoft-docs/SKILL.md",
+      "source": "microsoft/skills",
+      "sourceType": "github"
+    },
+    "sharp-edges": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "fa36c2d4f9fa315eebcf03b4687dc760ff6b5805de69a3d2614a6b0fce695c6d",
+      "installMode": "copy",
+      "skillPath": "plugins/sharp-edges/skills/sharp-edges/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    },
+    "state-management-riverpod": {
+      "commit": "e073e5ea10c963d2c52ab1e423bd314c28a56154",
+      "computedHash": "b779beeda28f33b92a480003b9aed6ced0e1ef0e24bde8242f937e20843595ca",
+      "installMode": "copy",
+      "skillPath": "skills/state-management-riverpod/SKILL.md",
+      "source": "zakariaf/Flutter-Skills",
+      "sourceType": "github"
+    },
+    "testing-strategy": {
+      "commit": "e073e5ea10c963d2c52ab1e423bd314c28a56154",
+      "computedHash": "23eb06101d09cc0ef6b06806b2e9c493a2cb20d7e5eb42ff47c4bff81a6825c9",
+      "installMode": "copy",
+      "skillPath": "skills/testing-strategy/SKILL.md",
+      "source": "zakariaf/Flutter-Skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,59 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Stage & Surfaces (Light Isometric) -->
+    <Color x:Key="IsoBgColor">#EEF2F7</Color>
+    <Color x:Key="IsoGridDotColor">#D5DFEC</Color>
+    <Color x:Key="IsoSidebarColor">#E4EAF3</Color>
+    <Color x:Key="IsoCardTopColor">#FFFFFF</Color>
+    <Color x:Key="IsoCardEdgeColor">#C7D3E4</Color>
+    <Color x:Key="IsoCardBorderColor">#D4DFEE</Color>
+    <Color x:Key="IsoInsetColor">#F4F7FB</Color>
+
+    <SolidColorBrush x:Key="IsoBg" Color="{StaticResource IsoBgColor}"/>
+    <SolidColorBrush x:Key="IsoGridDot" Color="{StaticResource IsoGridDotColor}"/>
+    <SolidColorBrush x:Key="IsoSidebar" Color="{StaticResource IsoSidebarColor}"/>
+    <SolidColorBrush x:Key="IsoCardTop" Color="{StaticResource IsoCardTopColor}"/>
+    <SolidColorBrush x:Key="IsoCardEdge" Color="{StaticResource IsoCardEdgeColor}"/>
+    <SolidColorBrush x:Key="IsoCardBorder" Color="{StaticResource IsoCardBorderColor}"/>
+    <SolidColorBrush x:Key="IsoInset" Color="{StaticResource IsoInsetColor}"/>
+    <SolidColorBrush x:Key="IsoHover" Color="#D7E0EE"/>
+    <SolidColorBrush x:Key="IsoNavActiveBg" Color="#FFFFFF"/>
+
+    <!-- Brand & Isometric Hero Facets -->
+    <SolidColorBrush x:Key="IsoPrimary" Color="#2563EB"/>
+    <SolidColorBrush x:Key="IsoPrimaryHover" Color="#3B82F6"/>
+    <SolidColorBrush x:Key="IsoPrimaryLip" Color="#1E40AF"/>
+    <SolidColorBrush x:Key="IsoGold" Color="#D97706"/>
+    <SolidColorBrush x:Key="IsoGoldLip" Color="#F59E0B"/>
+    <SolidColorBrush x:Key="IsoGreen" Color="#16A34A"/>
+    <SolidColorBrush x:Key="IsoGreenBg" Color="#1A16A34A"/>
+    <SolidColorBrush x:Key="IsoGreenBorder" Color="#5516A34A"/>
+    <SolidColorBrush x:Key="IsoAmber" Color="#D97706"/>
+    <SolidColorBrush x:Key="IsoAmberBg" Color="#1AD97706"/>
+    <SolidColorBrush x:Key="IsoAmberBorder" Color="#55D97706"/>
+    <SolidColorBrush x:Key="IsoDanger" Color="#DC2626"/>
+    <SolidColorBrush x:Key="IsoDangerHover" Color="#EF4444"/>
+    <SolidColorBrush x:Key="IsoDangerLip" Color="#991B1B"/>
+    <SolidColorBrush x:Key="IsoDangerBg" Color="#FFF5F5"/>
+    <SolidColorBrush x:Key="IsoDangerCardEdge" Color="#F5C2C7"/>
+    <SolidColorBrush x:Key="IsoDangerBorder" Color="#F1AEB5"/>
+
+    <!-- Secondary Button Lip & Surface -->
+    <SolidColorBrush x:Key="IsoBtnSecondaryTop" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="IsoBtnSecondaryHover" Color="#F8FAFC"/>
+    <SolidColorBrush x:Key="IsoBtnSecondaryLip" Color="#C2CEE0"/>
+    <SolidColorBrush x:Key="IsoBtnSecondaryBorder" Color="#CBD5E1"/>
+
+    <!-- Isometric 3D Vector Hardware Facets -->
+    <SolidColorBrush x:Key="IsoCubeTop" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="IsoCubeLeft" Color="#DCE5F2"/>
+    <SolidColorBrush x:Key="IsoCubeRight" Color="#B9C7DC"/>
+    <SolidColorBrush x:Key="IsoScreenBg" Color="#1E293B"/>
+    <SolidColorBrush x:Key="IsoConsoleText" Color="#15803D"/>
+
+    <!-- Text -->
+    <SolidColorBrush x:Key="IsoTextPrimary" Color="#0F172A"/>
+    <SolidColorBrush x:Key="IsoTextSecondary" Color="#475569"/>
+    <SolidColorBrush x:Key="IsoTextMuted" Color="#64748B"/>
+    <SolidColorBrush x:Key="IsoBtnPrimaryText" Color="#FFFFFF"/>
+</ResourceDictionary>

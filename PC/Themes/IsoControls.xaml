@@ -1,0 +1,359 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Subtle Isometric Dot-Grid TileBrush -->
+    <DrawingBrush x:Key="IsoDotGridBrush" TileMode="Tile" Viewport="0,0,24,24" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <GeometryDrawing Brush="{DynamicResource IsoGridDot}">
+                <GeometryDrawing.Geometry>
+                    <GeometryGroup>
+                        <EllipseGeometry Center="2,2" RadiusX="1.1" RadiusY="1.1"/>
+                        <EllipseGeometry Center="14,14" RadiusX="1.1" RadiusY="1.1"/>
+                    </GeometryGroup>
+                </GeometryDrawing.Geometry>
+            </GeometryDrawing>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Typography Helpers -->
+    <Style x:Key="IsoSectionLabel" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource IsoPrimary}"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+
+    <Style x:Key="IsoMetricValue" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource IsoTextPrimary}"/>
+        <Setter Property="FontSize" Value="22"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+    </Style>
+
+    <!-- Extruded 3D Isometric Card Wrapper (ContentControl so it renders 2-layer extrusion) -->
+    <Style x:Key="IsoCard" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Padding" Value="18,16"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid>
+                        <!-- 3D Extruded Bottom/Right Lip -->
+                        <Border Margin="4,5,0,0"
+                                CornerRadius="12"
+                                Background="{DynamicResource IsoCardEdge}"/>
+                        <!-- Elevated Top Face -->
+                        <Border Margin="0,0,4,5"
+                                CornerRadius="12"
+                                Background="{DynamicResource IsoCardTop}"
+                                BorderBrush="{DynamicResource IsoCardBorder}"
+                                BorderThickness="1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Danger Extruded 3D Isometric Card -->
+    <Style x:Key="IsoDangerCard" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Padding" Value="18,16"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid>
+                        <Border Margin="4,5,0,0"
+                                CornerRadius="12"
+                                Background="{DynamicResource IsoDangerCardEdge}"/>
+                        <Border Margin="0,0,4,5"
+                                CornerRadius="12"
+                                Background="{DynamicResource IsoDangerBg}"
+                                BorderBrush="{DynamicResource IsoDangerBorder}"
+                                BorderThickness="1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Segmented 3D PIN Digit Tile -->
+    <Style x:Key="IsoPinTile" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Width" Value="38"/>
+        <Setter Property="Height" Value="48"/>
+        <Setter Property="Margin" Value="0,0,7,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid>
+                        <Border Margin="2,4,0,0"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoCardEdge}"/>
+                        <Border Margin="0,0,2,4"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoInset}"
+                                BorderBrush="{DynamicResource IsoCardBorder}"
+                                BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tactile 3D Isometric Primary Button -->
+    <Style x:Key="IsoPrimaryButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource IsoBtnPrimaryText}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="14,7"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border Margin="2,4,0,0"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoPrimaryLip}"/>
+                        <Border x:Name="Cap"
+                                Margin="0,0,2,4"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoPrimary}"
+                                Padding="{TemplateBinding Padding}">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="0" Y="0"/>
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Cap" Property="Background" Value="{DynamicResource IsoPrimaryHover}"/>
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="-0.5" Y="-1"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="1.5" Y="3"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tactile 3D Isometric Secondary Button -->
+    <Style x:Key="IsoSecondaryButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource IsoTextPrimary}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="14,7"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border Margin="2,4,0,0"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoBtnSecondaryLip}"/>
+                        <Border x:Name="Cap"
+                                Margin="0,0,2,4"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoBtnSecondaryTop}"
+                                BorderBrush="{DynamicResource IsoBtnSecondaryBorder}"
+                                BorderThickness="1"
+                                Padding="{TemplateBinding Padding}">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="0" Y="0"/>
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Cap" Property="Background" Value="{DynamicResource IsoBtnSecondaryHover}"/>
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="-0.5" Y="-1"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="1.5" Y="3"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tactile 3D Isometric Danger Button -->
+    <Style x:Key="IsoDangerButton" TargetType="Button">
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="14,7"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border Margin="2,4,0,0"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoDangerLip}"/>
+                        <Border x:Name="Cap"
+                                Margin="0,0,2,4"
+                                CornerRadius="8"
+                                Background="{DynamicResource IsoDanger}"
+                                Padding="{TemplateBinding Padding}">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="0" Y="0"/>
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Cap" Property="Background" Value="{DynamicResource IsoDangerHover}"/>
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="-0.5" Y="-1"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Cap" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform X="1.5" Y="3"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Sidebar Isometric Nav Button -->
+    <Style x:Key="IsoNavItem" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Height" Value="44"/>
+        <Setter Property="Margin" Value="12,3"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border x:Name="Lip" Margin="2,3,0,0" CornerRadius="9"
+                                Background="Transparent"/>
+                        <Border x:Name="Root" Margin="0,0,2,3" CornerRadius="9"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter Margin="14,0" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource IsoHover}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Custom Isometric Toggle/CheckBox (Adaptive Light & Dark contrast) -->
+    <Style x:Key="IsoCheckBox" TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{DynamicResource IsoTextPrimary}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Grid Width="38" Height="22" Margin="0,0,10,0">
+                            <Border x:Name="TrackLip" Margin="1,2,0,0" CornerRadius="10"
+                                    Background="{DynamicResource IsoCardEdge}"/>
+                            <Border x:Name="Track" Margin="0,0,1,2" CornerRadius="10"
+                                    Background="{DynamicResource IsoInset}"
+                                    BorderBrush="{DynamicResource IsoCardBorder}"
+                                    BorderThickness="1"/>
+                            <Border x:Name="Thumb" Width="14" Height="14" CornerRadius="7"
+                                    HorizontalAlignment="Left" Margin="3,0,0,2"
+                                    Background="{DynamicResource IsoTextMuted}"/>
+                        </Grid>
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource IsoPrimary}"/>
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource IsoPrimaryLip}"/>
+                            <Setter TargetName="TrackLip" Property="Background" Value="{DynamicResource IsoPrimaryLip}"/>
+                            <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            <Setter TargetName="Thumb" Property="Margin" Value="0,0,4,2"/>
+                            <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Isometric Telemetry ProgressBar -->
+    <Style x:Key="IsoProgressBar" TargetType="ProgressBar">
+        <Setter Property="Height" Value="7"/>
+        <Setter Property="Minimum" Value="0"/>
+        <Setter Property="Maximum" Value="100"/>
+        <Setter Property="Foreground" Value="{DynamicResource IsoPrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource IsoInset}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Border x:Name="PART_Track"
+                            CornerRadius="4"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{DynamicResource IsoCardBorder}"
+                            BorderThickness="1">
+                        <Grid ClipToBounds="True">
+                            <Border x:Name="PART_Indicator"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="3"
+                                    Background="{TemplateBinding Foreground}"/>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Minimal ScrollBar -->
+    <Style TargetType="ScrollBar">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Width" Value="7"/>
+    </Style>
+    <Style TargetType="ScrollViewer">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+</ResourceDictionary>

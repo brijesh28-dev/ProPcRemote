@@ -1,0 +1,735 @@
+<Window x:Class="ProPcRemote.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pro PC Remote"
+        Height="720" Width="1020" MinHeight="600" MinWidth="880"
+        Background="{DynamicResource IsoBg}"
+        FontFamily="Segoe UI Variable, Segoe UI, sans-serif"
+        WindowStartupLocation="CenterScreen"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <Storyboard x:Key="PulseAnim" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="StatusPulse"
+                             Storyboard.TargetProperty="Opacity"
+                             From="0.85" To="0" Duration="0:0:1.4"
+                             AutoReverse="False"/>
+            <DoubleAnimation Storyboard.TargetName="StatusPulse"
+                             Storyboard.TargetProperty="Width"
+                             From="10" To="24" Duration="0:0:1.4"/>
+            <DoubleAnimation Storyboard.TargetName="StatusPulse"
+                             Storyboard.TargetProperty="Height"
+                             From="10" To="24" Duration="0:0:1.4"/>
+        </Storyboard>
+    </Window.Resources>
+
+    <Grid Background="{DynamicResource IsoDotGridBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="36"/>
+        </Grid.RowDefinitions>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- ISOMETRIC SIDEBAR RAIL                                          -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <Border Grid.Column="0" Grid.RowSpan="2"
+                Background="{DynamicResource IsoSidebar}"
+                BorderBrush="{DynamicResource IsoCardBorder}"
+                BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="84"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Brand + Isometric Cube Mark -->
+                <Border Grid.Row="0" BorderBrush="{DynamicResource IsoCardBorder}" BorderThickness="0,0,0,1" Padding="18,0">
+                    <Grid VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Viewbox Width="34" Height="34" Margin="0,0,12,0">
+                            <Canvas Width="36" Height="36">
+                                <Polygon Points="18,2 32,10 18,18 4,10" Fill="{DynamicResource IsoPrimaryHover}"/>
+                                <Polygon Points="4,10 18,18 18,34 4,26" Fill="{DynamicResource IsoPrimary}"/>
+                                <Polygon Points="18,18 32,10 32,26 18,34" Fill="{DynamicResource IsoPrimaryLip}"/>
+                                <Polygon Points="18,7 23,10 18,13 13,10" Fill="#FFFFFF" Opacity="0.85"/>
+                            </Canvas>
+                        </Viewbox>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Pro PC Remote"
+                                       Foreground="{DynamicResource IsoTextPrimary}"
+                                       FontSize="14" FontWeight="Bold"/>
+                            <TextBlock x:Name="BrandStatus"
+                                       Text="Starting…"
+                                       Foreground="{DynamicResource IsoTextMuted}"
+                                       FontSize="11" Margin="0,1,0,0"/>
+                        </StackPanel>
+
+                        <Grid Grid.Column="2" Width="24" Height="24" VerticalAlignment="Center">
+                            <Ellipse x:Name="StatusPulse"
+                                     Width="10" Height="10"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                                     Opacity="0"
+                                     Fill="{DynamicResource IsoGreen}"/>
+                            <Ellipse x:Name="StatusDot"
+                                     Width="9" Height="9"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                                     Fill="{DynamicResource IsoAmber}"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Navigation Menu -->
+                <StackPanel Grid.Row="1" Margin="0,16,0,0">
+                    <TextBlock Text="WORKSPACE"
+                               Foreground="{DynamicResource IsoTextMuted}"
+                               FontSize="10" FontWeight="Bold"
+                               Margin="22,0,0,10"/>
+
+                    <Button x:Name="NavDashboard" Style="{StaticResource IsoNavItem}" Click="NavDashboard_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="16" Height="16" Margin="0,0,12,0">
+                                <Canvas Width="20" Height="20">
+                                    <Polygon Points="10,2 18,6.5 10,11 2,6.5" Fill="{DynamicResource IsoPrimary}"/>
+                                    <Polygon Points="2,6.5 10,11 10,18 2,13.5" Fill="{DynamicResource IsoPrimaryLip}" Opacity="0.8"/>
+                                    <Polygon Points="10,11 18,6.5 18,13.5 10,18" Fill="{DynamicResource IsoPrimaryHover}" Opacity="0.9"/>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock x:Name="NavDashLbl" Text="Dashboard"
+                                       Foreground="{DynamicResource IsoTextPrimary}"
+                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavActivity" Style="{StaticResource IsoNavItem}" Click="NavActivity_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="▸_" FontFamily="Cascadia Code, Consolas" FontSize="13" FontWeight="Bold"
+                                       Margin="0,0,10,0" Foreground="{DynamicResource IsoTextSecondary}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="NavActivityLbl" Text="Activity Log"
+                                       Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavSettings" Style="{StaticResource IsoNavItem}" Click="NavSettings_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="⚙" FontSize="15"
+                                       Margin="1,0,11,0" Foreground="{DynamicResource IsoTextSecondary}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="NavSettingsLbl" Text="Settings"
+                                       Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Bottom: Quick Theme Switch + Host Identity -->
+                <Border Grid.Row="2" BorderBrush="{DynamicResource IsoCardBorder}" BorderThickness="0,1,0,0" Padding="16,14">
+                    <StackPanel>
+                        <Button x:Name="SidebarThemeBtn" Style="{StaticResource IsoSecondaryButton}"
+                                Click="SidebarTheme_Click" Margin="0,0,0,12" Padding="10,6">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="SidebarThemeIcon" Text="☀" FontSize="12" Margin="0,0,7,0"/>
+                                <TextBlock x:Name="SidebarThemeText" Text="Switch to Light" FontSize="11"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="SideHostname"
+                                   Foreground="{DynamicResource IsoTextSecondary}"
+                                   FontSize="11" FontWeight="SemiBold" Text="hostname"/>
+                        <TextBlock x:Name="SideIp"
+                                   Foreground="{DynamicResource IsoTextMuted}"
+                                   FontSize="11" FontFamily="Cascadia Code, Consolas"
+                                   Text="—.—.—.—" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- MAIN WORKSPACE                                                  -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <Grid Grid.Column="1" Grid.Row="0">
+
+            <!-- ─── DASHBOARD PANEL ─── -->
+            <ScrollViewer x:Name="PanelDashboard" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="28,24,28,28">
+
+                    <!-- Page Header -->
+                    <Grid Margin="0,0,0,18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Control Deck"
+                                       Foreground="{DynamicResource IsoTextPrimary}"
+                                       FontSize="24" FontWeight="Bold"/>
+                            <TextBlock Text="Isometric companion bridge · Local network encrypted remote"
+                                       Foreground="{DynamicResource IsoTextMuted}"
+                                       FontSize="12" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="PauseServerBtn" Style="{StaticResource IsoSecondaryButton}"
+                                    Click="PauseServer_Click" Margin="0,0,10,0" Padding="12,6" Content="Pause Bridge"/>
+                            <Border VerticalAlignment="Center"
+                                    x:Name="StatusBadge"
+                                    Background="{DynamicResource IsoAmberBg}"
+                                    BorderBrush="{DynamicResource IsoAmberBorder}"
+                                    BorderThickness="1" CornerRadius="14" Padding="14,6">
+                                <TextBlock x:Name="StatusBadgeTxt"
+                                           Text="●  LISTENING"
+                                           Foreground="{DynamicResource IsoAmber}"
+                                           FontSize="11" FontWeight="Bold"/>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Hero Isometric PC <-> Phone Connection Card -->
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,14" Padding="22,18">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="ACTIVE WIRELESS BRIDGE"/>
+                                <TextBlock x:Name="DeviceName"
+                                           Foreground="{DynamicResource IsoTextPrimary}"
+                                           FontSize="18" FontWeight="Bold"
+                                           Text="No device connected"/>
+                                <TextBlock x:Name="DeviceIp"
+                                           Foreground="{DynamicResource IsoTextSecondary}"
+                                           FontSize="12" Margin="0,4,0,0"
+                                           Text="Waiting for Android companion on local Wi-Fi or hotspot…"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Border Background="{DynamicResource IsoInset}"
+                                            BorderBrush="{DynamicResource IsoCardBorder}"
+                                            BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,8,0">
+                                        <TextBlock Text="X25519 + AES-GCM"
+                                                   Foreground="{DynamicResource IsoTextSecondary}"
+                                                   FontFamily="Cascadia Code, Consolas" FontSize="11"/>
+                                    </Border>
+                                    <Border Background="{DynamicResource IsoInset}"
+                                            BorderBrush="{DynamicResource IsoCardBorder}"
+                                            BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,8,0">
+                                        <TextBlock x:Name="VolumeBadgeText" Text="Vol —%"
+                                                   Foreground="{DynamicResource IsoTextSecondary}"
+                                                   FontFamily="Cascadia Code, Consolas" FontSize="11"/>
+                                    </Border>
+                                    <Button x:Name="DisconnectSessionBtn" Style="{StaticResource IsoDangerButton}"
+                                            Click="DisconnectSession_Click" Padding="10,4"
+                                            Visibility="Collapsed" Content="Disconnect"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Viewbox Grid.Column="1" Width="240" Height="112" Margin="20,0,0,0" VerticalAlignment="Center">
+                                <Canvas Width="260" Height="120">
+                                    <Polygon Points="52,96 98,74 128,90 82,112" Fill="{DynamicResource IsoCardEdge}" Opacity="0.65"/>
+                                    <Polygon Points="180,82 222,62 246,74 204,94" Fill="{DynamicResource IsoCardEdge}" Opacity="0.65"/>
+                                    <Polygon Points="46,84 86,65 116,80 76,99" Fill="{DynamicResource IsoCubeTop}" Stroke="{DynamicResource IsoCardBorder}" StrokeThickness="1"/>
+                                    <Polygon Points="46,84 76,99 76,105 46,90" Fill="{DynamicResource IsoCubeLeft}"/>
+                                    <Polygon Points="76,99 116,80 116,86 76,105" Fill="{DynamicResource IsoCubeRight}"/>
+                                    <Polygon Points="60,64 68,60 68,78 60,82" Fill="{DynamicResource IsoCubeRight}"/>
+                                    <Polygon Points="28,28 84,2 84,54 28,80" Fill="{DynamicResource IsoCubeLeft}" Stroke="{DynamicResource IsoCardBorder}" StrokeThickness="1"/>
+                                    <Polygon Points="84,2 90,5 90,57 84,54" Fill="{DynamicResource IsoCubeRight}"/>
+                                    <Polygon Points="28,28 34,25 90,5 84,2" Fill="{DynamicResource IsoCubeTop}"/>
+                                    <Polygon Points="33,31 79,10 79,50 33,71" Fill="{DynamicResource IsoScreenBg}"/>
+                                    <Polygon Points="38,38 66,25 66,29 38,42" Fill="{DynamicResource IsoPrimary}" Opacity="0.9"/>
+                                    <Polygon Points="38,46 58,37 58,40 38,49" Fill="{DynamicResource IsoTextMuted}" Opacity="0.6"/>
+                                    <Polygon x:Name="HeroPcLed" Points="38,54 48,49 48,53 38,58" Fill="{DynamicResource IsoAmber}"/>
+                                    <Path x:Name="HeroBridgePath"
+                                          Data="M 102,42 Q 144,10 184,38"
+                                          Stroke="{DynamicResource IsoAmber}"
+                                          StrokeThickness="2.5"
+                                          StrokeDashArray="4 3"
+                                          Fill="Transparent"/>
+                                    <Ellipse x:Name="HeroNode1" Canvas.Left="118" Canvas.Top="24" Width="6" Height="6" Fill="{DynamicResource IsoAmber}"/>
+                                    <Ellipse x:Name="HeroNode2" Canvas.Left="141" Canvas.Top="19" Width="7" Height="7" Fill="{DynamicResource IsoAmber}"/>
+                                    <Ellipse x:Name="HeroNode3" Canvas.Left="164" Canvas.Top="25" Width="6" Height="6" Fill="{DynamicResource IsoAmber}"/>
+                                    <Polygon Points="186,44 218,28 242,40 210,56" Fill="{DynamicResource IsoCubeTop}" Stroke="{DynamicResource IsoCardBorder}" StrokeThickness="1"/>
+                                    <Polygon Points="186,44 210,56 210,88 186,76" Fill="{DynamicResource IsoCubeLeft}" Stroke="{DynamicResource IsoCardBorder}" StrokeThickness="0.8"/>
+                                    <Polygon Points="210,56 242,40 242,72 210,88" Fill="{DynamicResource IsoCubeRight}"/>
+                                    <Polygon Points="192,44 217,32 235,41 210,53" Fill="{DynamicResource IsoScreenBg}"/>
+                                    <Ellipse x:Name="HeroPhoneLed" Canvas.Left="210" Canvas.Top="40" Width="6" Height="6" Fill="{DynamicResource IsoAmber}"/>
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
+                    </ContentControl>
+
+                    <!-- Pairing PIN & QR Isometric Deck -->
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,14" Padding="22,18">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Style="{StaticResource IsoSectionLabel}" Margin="0" VerticalAlignment="Center" Text="PAIRING PIN &amp; QR AUTHENTICATION"/>
+                                    <Border Background="{DynamicResource IsoInset}"
+                                            BorderBrush="{DynamicResource IsoCardBorder}"
+                                            BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="12,0,0,0">
+                                        <TextBlock x:Name="PinExpiryText" Text="Expires 10:00"
+                                                   Foreground="{DynamicResource IsoTextMuted}"
+                                                   FontFamily="Cascadia Code, Consolas" FontSize="10"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- 6 Segmented 3D Isometric PIN Digit Tiles -->
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <ContentControl Style="{StaticResource IsoPinTile}">
+                                        <TextBlock x:Name="PinDigit0" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                    <ContentControl Style="{StaticResource IsoPinTile}">
+                                        <TextBlock x:Name="PinDigit1" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                    <ContentControl Style="{StaticResource IsoPinTile}">
+                                        <TextBlock x:Name="PinDigit2" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                    <ContentControl Style="{StaticResource IsoPinTile}">
+                                        <TextBlock x:Name="PinDigit3" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                    <ContentControl Style="{StaticResource IsoPinTile}">
+                                        <TextBlock x:Name="PinDigit4" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                    <ContentControl Style="{StaticResource IsoPinTile}" Margin="0">
+                                        <TextBlock x:Name="PinDigit5" Text="—" Foreground="{DynamicResource IsoGold}" FontFamily="Cascadia Code, Consolas" FontSize="22" FontWeight="Bold"/>
+                                    </ContentControl>
+                                </StackPanel>
+
+                                <TextBlock x:Name="PairedDeviceText"
+                                           Foreground="{DynamicResource IsoTextSecondary}"
+                                           FontSize="12" Margin="0,10,0,0"
+                                           Text="Paired devices: None"/>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="RefreshPinBtn" Style="{StaticResource IsoPrimaryButton}"
+                                            Click="RefreshPin_Click" Margin="0,0,8,0" Content="Refresh PIN"/>
+                                    <Button x:Name="CopyPinBtn" Style="{StaticResource IsoSecondaryButton}"
+                                            Click="CopyPin_Click" Margin="0,0,8,0" Content="Copy PIN"/>
+                                    <Button x:Name="RevokeDeviceBtn" Style="{StaticResource IsoDangerButton}"
+                                            Click="RevokeDevice_Click" Content="Revoke All"/>
+                                </StackPanel>
+
+                                <!-- Paired Devices Allowlist -->
+                                <ItemsControl x:Name="PairedDevicesList" Margin="0,12,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource IsoInset}"
+                                                    BorderBrush="{DynamicResource IsoCardBorder}"
+                                                    BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding DeviceName}" Foreground="{DynamicResource IsoTextPrimary}" FontSize="12" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="{Binding Subtitle}" Foreground="{DynamicResource IsoTextMuted}" FontFamily="Cascadia Code, Consolas" FontSize="10"/>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1" Style="{StaticResource IsoSecondaryButton}"
+                                                            Padding="10,4" Tag="{Binding DeviceId}"
+                                                            Click="RevokeSingleDevice_Click" Content="Revoke"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Margin="20,0,0,0" VerticalAlignment="Top" HorizontalAlignment="Center">
+                                <Grid>
+                                    <Border Margin="4,5,0,0" CornerRadius="10" Background="{DynamicResource IsoCardEdge}"/>
+                                    <Border Margin="0,0,4,5" CornerRadius="10" Background="#FFFFFF"
+                                            BorderBrush="{DynamicResource IsoCardBorder}" BorderThickness="1" Padding="6">
+                                        <Image x:Name="QrCodeImage" Width="136" Height="136" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="Scan with Android app"
+                                           Foreground="{DynamicResource IsoTextMuted}"
+                                           FontSize="10" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,4,4,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </ContentControl>
+
+                    <!-- Isometric Telemetry Grid -->
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="0">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="CPU LOAD"/>
+                                <TextBlock x:Name="CpuValue" Style="{StaticResource IsoMetricValue}" Text="—"/>
+                                <TextBlock x:Name="CpuSubText" Text="Processor" Foreground="{DynamicResource IsoTextMuted}" FontSize="11" Margin="0,2,0,10"/>
+                                <ProgressBar x:Name="CpuBar" Style="{StaticResource IsoProgressBar}" Value="0"/>
+                            </StackPanel>
+                        </ContentControl>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="2">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="MEMORY"/>
+                                <TextBlock x:Name="RamValue" Style="{StaticResource IsoMetricValue}" Text="—"/>
+                                <TextBlock x:Name="RamSubText" Text="Physical RAM" Foreground="{DynamicResource IsoTextMuted}" FontSize="11" Margin="0,2,0,10"/>
+                                <ProgressBar x:Name="RamBar" Style="{StaticResource IsoProgressBar}" Value="0"/>
+                            </StackPanel>
+                        </ContentControl>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="4">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="DISK C:"/>
+                                <TextBlock x:Name="DiskValue" Style="{StaticResource IsoMetricValue}" Text="—"/>
+                                <TextBlock x:Name="DiskSubText" Text="Fixed drive" Foreground="{DynamicResource IsoTextMuted}" FontSize="11" Margin="0,2,0,10"/>
+                                <ProgressBar x:Name="DiskBar" Style="{StaticResource IsoProgressBar}" Value="0"/>
+                            </StackPanel>
+                        </ContentControl>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="6">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="GPU / POWER"/>
+                                <TextBlock x:Name="GpuValue" Style="{StaticResource IsoMetricValue}" Text="—"/>
+                                <TextBlock x:Name="GpuSubText" Text="Graphics &amp; AC" Foreground="{DynamicResource IsoTextMuted}" FontSize="11" Margin="0,2,0,10"/>
+                                <ProgressBar x:Name="GpuBar" Style="{StaticResource IsoProgressBar}" Value="0"/>
+                            </StackPanel>
+                        </ContentControl>
+                    </Grid>
+
+                    <!-- Network Identity Row -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="0">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="PC HOSTNAME"/>
+                                <TextBlock x:Name="DashHostname"
+                                           Foreground="{DynamicResource IsoTextPrimary}"
+                                           FontSize="15" FontWeight="Bold" Text="—"/>
+                                <TextBlock x:Name="ActiveWindowLabel" Text="Local machine identity"
+                                           Foreground="{DynamicResource IsoTextMuted}"
+                                           TextTrimming="CharacterEllipsis"
+                                           FontSize="11" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </ContentControl>
+
+                        <ContentControl Style="{StaticResource IsoCard}" Grid.Column="2">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource IsoSectionLabel}" Text="LOCAL IPV4 ADDRESSES (CLICK TO COPY)"/>
+                                <TextBlock x:Name="DashIp"
+                                           Foreground="{DynamicResource IsoTextPrimary}"
+                                           FontSize="15" FontWeight="Bold"
+                                           FontFamily="Cascadia Code, Consolas" Text="—"/>
+                                <ItemsControl x:Name="LocalIpChips" Margin="0,8,0,0">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource IsoSecondaryButton}"
+                                                    Padding="8,3" Margin="0,0,6,4"
+                                                    Content="{Binding}" Click="CopyIpChip_Click"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ContentControl>
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ─── ACTIVITY LOG PANEL ─── -->
+            <Grid x:Name="PanelActivity" Visibility="Collapsed" Margin="28,24,28,24">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Activity Log"
+                                   Foreground="{DynamicResource IsoTextPrimary}"
+                                   FontSize="24" FontWeight="Bold"/>
+                        <TextBlock x:Name="LogCountText" Text="0 events recorded"
+                                   Foreground="{DynamicResource IsoTextMuted}"
+                                   FontSize="12" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ExportLogBtn" Style="{StaticResource IsoSecondaryButton}"
+                                Margin="0,0,8,0" Click="ExportLog_Click" Content="Export .txt"/>
+                        <Button x:Name="CopyLogBtn" Style="{StaticResource IsoSecondaryButton}"
+                                Margin="0,0,8,0" Click="CopyLog_Click" Content="Copy Log"/>
+                        <Button Style="{StaticResource IsoSecondaryButton}"
+                                Click="ClearLog_Click" Content="Clear Log"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Log Filter & Search Bar -->
+                <Grid Grid.Row="1" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="FilterAllBtn" Style="{StaticResource IsoPrimaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="ALL" Click="LogFilter_Click" Content="All"/>
+                        <Button x:Name="FilterAuthBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="AUTH" Click="LogFilter_Click" Content="Auth"/>
+                        <Button x:Name="FilterCmdBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="CMD" Click="LogFilter_Click" Content="Commands"/>
+                        <Button x:Name="FilterSecBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,12,0" Tag="SEC" Click="LogFilter_Click" Content="Security"/>
+                    </StackPanel>
+                    <TextBox Grid.Column="1" x:Name="LogSearchBox"
+                             Background="{DynamicResource IsoInset}"
+                             Foreground="{DynamicResource IsoTextPrimary}"
+                             BorderBrush="{DynamicResource IsoCardBorder}"
+                             BorderThickness="1" Padding="10,6"
+                             FontSize="12"
+                             TextChanged="LogSearchBox_TextChanged"/>
+                </Grid>
+
+                <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="10">
+                    <Border Background="{DynamicResource IsoInset}"
+                            BorderBrush="{DynamicResource IsoCardBorder}"
+                            BorderThickness="1" CornerRadius="8">
+                        <ListBox x:Name="LogList"
+                                 Background="Transparent"
+                                 Foreground="{DynamicResource IsoConsoleText}"
+                                 BorderThickness="0"
+                                 FontFamily="Cascadia Code, Consolas" FontSize="12"
+                                 Padding="14"
+                                 SelectionMode="Extended"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Copy Selected" Click="CopySelectedLog_Click"/>
+                                    <MenuItem Header="Copy All Logs" Click="CopyLog_Click"/>
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource IsoConsoleText}"/>
+                                    <Setter Property="Padding" Value="0,2"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter/>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
+                    </Border>
+                </ContentControl>
+            </Grid>
+
+            <!-- ─── SETTINGS PANEL ─── -->
+            <ScrollViewer x:Name="PanelSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="28,24,28,28">
+                    <TextBlock Text="Settings"
+                               Foreground="{DynamicResource IsoTextPrimary}"
+                               FontSize="24" FontWeight="Bold"/>
+                    <TextBlock Text="Appearance, security permissions, firewall, Windows startup, and uninstallation"
+                               Foreground="{DynamicResource IsoTextMuted}"
+                               FontSize="12" Margin="0,2,0,18"/>
+
+                    <!-- Appearance -->
+                    <TextBlock Style="{StaticResource IsoSectionLabel}" Text="APPEARANCE"/>
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Isometric Surface Theme"
+                                           Foreground="{DynamicResource IsoTextPrimary}"
+                                           FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock Text="Switch between Dark and Light tactile isometric palettes (saved automatically)"
+                                           Foreground="{DynamicResource IsoTextSecondary}"
+                                           FontSize="12" Margin="0,3,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                                <Button x:Name="ThemeDarkBtn" Style="{StaticResource IsoPrimaryButton}"
+                                        Click="ThemeDark_Click" Margin="0,0,8,0" Content="Dark Isometric"/>
+                                <Button x:Name="ThemeLightBtn" Style="{StaticResource IsoSecondaryButton}"
+                                        Click="ThemeLight_Click" Content="Light Isometric"/>
+                            </StackPanel>
+                        </Grid>
+                    </ContentControl>
+
+                    <!-- Connection & Security -->
+                    <TextBlock Style="{StaticResource IsoSectionLabel}" Text="CONNECTION &amp; SECURITY POLICY"/>
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Discovery Port (UDP)"
+                                               Foreground="{DynamicResource IsoTextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+                                    <Border Background="{DynamicResource IsoInset}"
+                                            BorderBrush="{DynamicResource IsoCardBorder}"
+                                            BorderThickness="1" CornerRadius="8" Padding="12,8">
+                                        <TextBlock Text="45555" Foreground="{DynamicResource IsoTextPrimary}"
+                                                   FontFamily="Cascadia Code, Consolas" FontWeight="SemiBold"/>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Command Port (TCP)"
+                                               Foreground="{DynamicResource IsoTextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+                                    <Border Background="{DynamicResource IsoInset}"
+                                            BorderBrush="{DynamicResource IsoCardBorder}"
+                                            BorderThickness="1" CornerRadius="8" Padding="12,8">
+                                        <TextBlock Text="45556" Foreground="{DynamicResource IsoTextPrimary}"
+                                                   FontFamily="Cascadia Code, Consolas" FontWeight="SemiBold"/>
+                                    </Border>
+                                </StackPanel>
+                                <Button Grid.Column="4" VerticalAlignment="Bottom"
+                                        Style="{StaticResource IsoSecondaryButton}"
+                                        Click="RepairFirewall_Click" Content="Repair Firewall"/>
+                            </Grid>
+
+                            <CheckBox x:Name="SafeModeCheck"
+                                      Style="{StaticResource IsoCheckBox}" Margin="0,0,0,10"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Safe Mode — block shutdown, restart, shell launches, and file edits/deletes"/>
+                            <CheckBox x:Name="PinApprovalCheck"
+                                      Style="{StaticResource IsoCheckBox}" Margin="0,0,0,10"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Require PC click approval when a new device pairs with 6-digit PIN"/>
+                            <CheckBox x:Name="UserFilesOnlyCheck"
+                                      Style="{StaticResource IsoCheckBox}" Margin="0,0,0,10"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Sandbox File Browser to Windows User Profile folder only"/>
+                            <CheckBox x:Name="AllowInputCheck"
+                                      Style="{StaticResource IsoCheckBox}" Margin="0,0,0,10"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Allow remote mouse &amp; keyboard input"/>
+                            <CheckBox x:Name="AllowFilesCheck"
+                                      Style="{StaticResource IsoCheckBox}" Margin="0,0,0,10"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Allow remote file browsing &amp; transfer"/>
+                            <CheckBox x:Name="AllowPowerCheck"
+                                      Style="{StaticResource IsoCheckBox}"
+                                      Checked="SecurityPolicy_Changed" Unchecked="SecurityPolicy_Changed"
+                                      Content="Allow remote power commands (Lock, Sleep, Restart, Shutdown)"/>
+                        </StackPanel>
+                    </ContentControl>
+
+                    <!-- Startup -->
+                    <TextBlock Style="{StaticResource IsoSectionLabel}" Text="WINDOWS STARTUP"/>
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <CheckBox x:Name="StartWithWindowsCheck"
+                                      Style="{StaticResource IsoCheckBox}"
+                                      Margin="0,0,0,12"
+                                      Checked="StartWithWindows_Changed"
+                                      Unchecked="StartWithWindows_Changed"
+                                      Content="Start Pro PC Remote automatically with Windows"/>
+                            <CheckBox x:Name="StartMinimizedCheck"
+                                      Style="{StaticResource IsoCheckBox}"
+                                      Checked="StartMinimized_Changed"
+                                      Unchecked="StartMinimized_Changed"
+                                      Content="Start minimized to system tray"/>
+                        </StackPanel>
+                    </ContentControl>
+
+                    <!-- About -->
+                    <TextBlock Style="{StaticResource IsoSectionLabel}" Text="ABOUT"/>
+                    <ContentControl Style="{StaticResource IsoCard}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Foreground="{DynamicResource IsoTextPrimary}"
+                                       FontSize="15" FontWeight="Bold" Text="Pro PC Remote"/>
+                            <TextBlock Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="12" Margin="0,4,0,0"
+                                       Text="Version 1.0.0 · C# .NET 10 · WPF Isometric Edition · Protocol v2"/>
+                            <TextBlock Foreground="{DynamicResource IsoTextMuted}"
+                                       FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                                       Text="Encrypted Windows companion host for the Pro PC Remote Android app."/>
+                        </StackPanel>
+                    </ContentControl>
+
+                    <!-- Danger Zone -->
+                    <TextBlock Style="{StaticResource IsoSectionLabel}" Text="DANGER ZONE"/>
+                    <ContentControl Style="{StaticResource IsoDangerCard}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Foreground="{DynamicResource IsoDanger}"
+                                           FontSize="14" FontWeight="Bold"
+                                           Text="Uninstall Pro PC Remote"/>
+                                <TextBlock Foreground="{DynamicResource IsoTextSecondary}"
+                                           FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Text="Removes installed application files, shortcuts, firewall rules, and startup entries."/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="UninstallBtn"
+                                    Style="{StaticResource IsoDangerButton}"
+                                    VerticalAlignment="Center" Margin="16,0,0,0"
+                                    Click="Uninstall_Click" Content="Uninstall"/>
+                        </Grid>
+                    </ContentControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- FOOTER STATUS BAR                                               -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <Border Grid.Column="1" Grid.Row="1"
+                Background="{DynamicResource IsoSidebar}"
+                BorderBrush="{DynamicResource IsoCardBorder}"
+                BorderThickness="0,1,0,0">
+            <Grid Margin="22,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FooterStatus"
+                           Text="Server listening…"
+                           Foreground="{DynamicResource IsoTextMuted}"
+                           FontSize="11" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1"
+                           Text="UDP :45555   TCP :45556"
+                           Foreground="{DynamicResource IsoTextMuted}"
+                           FontSize="11" FontFamily="Cascadia Code, Consolas"
+                           VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,255 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/providers/app_providers.dart';
+import '../../../core/services/network_service.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../settings/settings_viewmodel.dart';
+import '../controls_viewmodel.dart';
+
+class ApplicationsSection extends ConsumerStatefulWidget {
+  const ApplicationsSection({super.key});
+
+  @override
+  ConsumerState<ApplicationsSection> createState() =>
+      _ApplicationsSectionState();
+}
+
+class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
+  static const _quickApps = [
+    ('chrome', 'Chrome', Icons.public_rounded),
+    ('edge', 'Edge', Icons.language_rounded),
+    ('vscode', 'VS Code', Icons.code_rounded),
+    ('terminal', 'Terminal', Icons.terminal_rounded),
+    ('explorer', 'Explorer', Icons.folder_open_rounded),
+    ('calc', 'Calc', Icons.calculate_rounded),
+    ('notepad', 'Notepad', Icons.note_alt_outlined),
+    ('taskmgr', 'Task Mgr', Icons.monitor_heart_outlined),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(controlsViewModelProvider.notifier).refreshRunningApps();
+      }
+    });
+  }
+
+  Future<void> _confirmKill(RemoteAppInfo app) async {
+    final settings = ref.read(settingsViewModelProvider);
+    final p = context.palette;
+    if (settings.confirmDangerousActions) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          title: Text(
+            'Terminate ${app.name}?',
+            style: TextStyle(color: p.textPrimary, fontSize: 16),
+          ),
+          content: Text(
+            'Force-killing PID ${app.pid} may cause unsaved data loss.',
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.error,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Force Kill'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      if (settings.biometricEnabled) {
+        final authed = await ref
+            .read(biometricAuthProvider)
+            .authenticate(reason: 'Force-kill ${app.name}');
+        if (!authed) return;
+      }
+    }
+    ref.read(controlsViewModelProvider.notifier).killApp(app.pid);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final state = ref.watch(controlsViewModelProvider);
+    final vm = ref.read(controlsViewModelProvider.notifier);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'QUICK LAUNCH',
+            style: TextStyle(
+              color: p.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _quickApps
+                .map(
+                  (item) => ActionChip(
+                    backgroundColor: p.surface,
+                    side: BorderSide(color: p.border),
+                    avatar: Icon(item.$3, size: 16, color: p.primary),
+                    label: Text(
+                      item.$2,
+                      style: TextStyle(color: p.textPrimary, fontSize: 12),
+                    ),
+                    onPressed: () => vm.launchApp(item.$1),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Text(
+                'RUNNING WINDOWS (${state.runningApps.length})',
+                style: TextStyle(
+                  color: p.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                icon: state.isLoadingApps
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: p.primary,
+                        ),
+                      )
+                    : Icon(
+                        Icons.refresh_rounded,
+                        size: 18,
+                        color: p.textSecondary,
+                      ),
+                onPressed: state.isLoadingApps ? null : vm.refreshRunningApps,
+              ),
+            ],
+          ),
+          if (state.runningApps.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.border),
+              ),
+              child: Text(
+                state.isConnected
+                    ? 'No windowed apps returned. Tap refresh to query PC.'
+                    : 'Connect to PC to inspect and switch running apps.',
+                style: TextStyle(color: p.textMuted, fontSize: 13),
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: state.runningApps.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final app = state.runningApps[index];
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: app.responding ? p.success : p.error,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              app.title.isNotEmpty ? app.title : app.name,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              '${app.name} · PID ${app.pid} · ${app.memoryMb} MB',
+                              style: TextStyle(color: p.textMuted, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.open_in_new_rounded,
+                          size: 18,
+                          color: p.primary,
+                        ),
+                        tooltip: 'Focus window',
+                        onPressed: () => vm.focusApp(app.pid),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: p.textSecondary,
+                        ),
+                        tooltip: 'Close gracefully',
+                        onPressed: () => vm.closeApp(app.pid),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.cancel_outlined,
+                          size: 18,
+                          color: p.error,
+                        ),
+                        tooltip: 'Force kill',
+                        onPressed: () => _confirmKill(app),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}

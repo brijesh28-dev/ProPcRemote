@@ -1,0 +1,261 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/network_service.dart';
+import '../settings/settings_viewmodel.dart';
+
+enum TouchpadMode { touchpad, keyboard, hybrid }
+
+class MockShortcut {
+  final String label;
+  final String keys;
+  final IconData icon;
+  final String rawCmd;
+
+  const MockShortcut(this.label, this.keys, this.icon, {this.rawCmd = ''});
+}
+
+@immutable
+class TouchpadState {
+  final TouchpadMode currentMode;
+  final bool isConnected;
+  final String connectedHost;
+  final int latencyMs;
+  final double cursorX;
+  final double cursorY;
+  final bool isDragLocked;
+  final double sensitivity;
+  final bool scrollMode;
+  final bool naturalScrolling;
+  final bool hapticFeedback;
+  final bool ctrlPressed;
+  final bool altPressed;
+  final bool shiftPressed;
+  final bool winPressed;
+  final List<MockShortcut> quickShortcuts;
+
+  const TouchpadState({
+    required this.currentMode,
+    required this.isConnected,
+    this.connectedHost = 'Windows PC',
+    this.latencyMs = 0,
+    required this.cursorX,
+    required this.cursorY,
+    required this.isDragLocked,
+    this.sensitivity = 0.5,
+    this.scrollMode = false,
+    this.naturalScrolling = true,
+    this.hapticFeedback = true,
+    required this.ctrlPressed,
+    required this.altPressed,
+    required this.shiftPressed,
+    required this.winPressed,
+    required this.quickShortcuts,
+  });
+
+  TouchpadState copyWith({
+    TouchpadMode? currentMode,
+    bool? isConnected,
+    String? connectedHost,
+    int? latencyMs,
+    double? cursorX,
+    double? cursorY,
+    bool? isDragLocked,
+    double? sensitivity,
+    bool? scrollMode,
+    bool? naturalScrolling,
+    bool? hapticFeedback,
+    bool? ctrlPressed,
+    bool? altPressed,
+    bool? shiftPressed,
+    bool? winPressed,
+    List<MockShortcut>? quickShortcuts,
+  }) {
+    return TouchpadState(
+      currentMode: currentMode ?? this.currentMode,
+      isConnected: isConnected ?? this.isConnected,
+      connectedHost: connectedHost ?? this.connectedHost,
+      latencyMs: latencyMs ?? this.latencyMs,
+      cursorX: cursorX ?? this.cursorX,
+      cursorY: cursorY ?? this.cursorY,
+      isDragLocked: isDragLocked ?? this.isDragLocked,
+      sensitivity: sensitivity ?? this.sensitivity,
+      scrollMode: scrollMode ?? this.scrollMode,
+      naturalScrolling: naturalScrolling ?? this.naturalScrolling,
+      hapticFeedback: hapticFeedback ?? this.hapticFeedback,
+      ctrlPressed: ctrlPressed ?? this.ctrlPressed,
+      altPressed: altPressed ?? this.altPressed,
+      shiftPressed: shiftPressed ?? this.shiftPressed,
+      winPressed: winPressed ?? this.winPressed,
+      quickShortcuts: quickShortcuts ?? this.quickShortcuts,
+    );
+  }
+}
+
+class TouchpadViewModel extends Notifier<TouchpadState> {
+  double _pendingDx = 0;
+  double _pendingDy = 0;
+  Timer? _coalesceTimer;
+
+  @override
+  TouchpadState build() {
+    ref.onDispose(() => _coalesceTimer?.cancel());
+
+    ref.listen(networkServiceProvider, (_, next) {
+      state = state.copyWith(
+        isConnected: next.isConnected,
+        connectedHost: next.connectedHost ?? 'Windows PC',
+        latencyMs: next.latencyMs,
+      );
+    });
+
+    ref.listen(settingsViewModelProvider, (_, next) {
+      state = state.copyWith(
+        sensitivity: next.pointerSpeed,
+        naturalScrolling: next.naturalScrolling,
+        hapticFeedback: next.hapticFeedback,
+      );
+    });
+
+    final net = ref.read(networkServiceProvider);
+    final settings = ref.read(settingsViewModelProvider);
+
+    return TouchpadState(
+      currentMode: TouchpadMode.touchpad,
+      isConnected: net.isConnected,
+      connectedHost: net.connectedHost ?? 'Windows PC',
+      latencyMs: net.latencyMs,
+      cursorX: 0.5,
+      cursorY: 0.5,
+      isDragLocked: false,
+      sensitivity: settings.pointerSpeed,
+      naturalScrolling: settings.naturalScrolling,
+      hapticFeedback: settings.hapticFeedback,
+      ctrlPressed: false,
+      altPressed: false,
+      shiftPressed: false,
+      winPressed: false,
+      quickShortcuts: const [
+        MockShortcut('Copy', 'Ctrl+C', Icons.copy, rawCmd: 'KEY:COPY'),
+        MockShortcut('Paste', 'Ctrl+V', Icons.paste, rawCmd: 'KEY:PASTE'),
+        MockShortcut('Switch', 'Alt+Tab', Icons.flip_to_front, rawCmd: 'KEY:ALTTAB'),
+        MockShortcut('Desktop', 'Win+D', Icons.desktop_windows, rawCmd: 'KEY:SHOWDESKTOP'),
+        MockShortcut('Task Mgr', 'Ctrl+Shift+Esc', Icons.monitor_heart, rawCmd: 'KEY:TASKMANAGER'),
+        MockShortcut('Lock', 'Win+L', Icons.lock_outline, rawCmd: 'CMD:Lock'),
+      ],
+    );
+  }
+
+  NetworkService get _net => ref.read(networkServiceProvider.notifier);
+
+  void setMode(TouchpadMode mode) => state = state.copyWith(currentMode: mode);
+
+  void onPanUpdate(double dx, double dy) {
+    final sens = 1.0 + state.sensitivity * 3.0;
+    if (state.scrollMode) {
+      final dir = state.naturalScrolling ? 1 : -1;
+      final delta = (dy * sens * 25 * dir).round();
+      if (delta != 0) _net.sendRaw('MOUSE:SCROLL:$delta');
+    } else {
+      _pendingDx += dx * sens;
+      _pendingDy += dy * sens;
+      _coalesceTimer ??= Timer(const Duration(milliseconds: 16), _flushPendingMove);
+    }
+
+    final newX = (state.cursorX + dx * 0.003).clamp(0.0, 1.0);
+    final newY = (state.cursorY + dy * 0.003).clamp(0.0, 1.0);
+    state = state.copyWith(cursorX: newX, cursorY: newY);
+  }
+
+  void onTwoFingerScroll(double dy) {
+    final sens = 1.0 + state.sensitivity * 2.5;
+    final dir = state.naturalScrolling ? 1 : -1;
+    final delta = (dy * sens * 25 * dir).round();
+    if (delta != 0) _net.sendRaw('MOUSE:SCROLL:$delta');
+  }
+
+  void _flushPendingMove() {
+    _coalesceTimer = null;
+    final rdx = _pendingDx.round();
+    final rdy = _pendingDy.round();
+    _pendingDx -= rdx;
+    _pendingDy -= rdy;
+    if (rdx != 0 || rdy != 0) {
+      _net.sendRaw('MOUSE:MOVE:$rdx:$rdy');
+    }
+  }
+
+  void onLeftClick() {
+    if (state.isDragLocked) {
+      _net.sendRaw('MOUSE:LUP');
+      state = state.copyWith(isDragLocked: false);
+    } else {
+      _net.sendRaw('MOUSE:LCLICK');
+    }
+  }
+
+  void onRightClick() => _net.sendRaw('MOUSE:RCLICK');
+  void onMiddleClick() => _net.sendRaw('MOUSE:MCLICK');
+  void onDoubleTap() => _net.sendRaw('MOUSE:DCLICK');
+  void onTap() => onLeftClick();
+  void onTwoFingerTap() => _net.sendRaw('MOUSE:RCLICK');
+
+  void sendKeyboardText(String text) {
+    if (text.isEmpty) return;
+    if (text.length == 1 && _hasActiveModifiers()) {
+      sendKeyCommand(text.toUpperCase());
+      return;
+    }
+    _net.sendRaw('KEY:TYPE:$text');
+  }
+
+  void sendKeyCommand(String keyName) {
+    final mods = _activeModifierList();
+    if (mods.isNotEmpty) {
+      _net.sendRaw('KEY:CHORD:${mods.join('+')}|$keyName');
+      resetModifiers();
+    } else {
+      _net.sendRaw('KEY:PRESS:$keyName');
+    }
+  }
+
+  void sendShortcut(String cmd) => _net.sendRaw(cmd);
+
+  bool _hasActiveModifiers() =>
+      state.ctrlPressed || state.altPressed || state.shiftPressed || state.winPressed;
+
+  List<String> _activeModifierList() => [
+        if (state.ctrlPressed) 'CTRL',
+        if (state.altPressed) 'ALT',
+        if (state.shiftPressed) 'SHIFT',
+        if (state.winPressed) 'WIN',
+      ];
+
+  void toggleDragLock() {
+    final next = !state.isDragLocked;
+    _net.sendRaw(next ? 'MOUSE:LDOWN' : 'MOUSE:LUP');
+    state = state.copyWith(isDragLocked: next);
+  }
+
+  void toggleScrollMode() => state = state.copyWith(scrollMode: !state.scrollMode);
+
+  void setSensitivity(double v) {
+    state = state.copyWith(sensitivity: v);
+    ref.read(settingsViewModelProvider.notifier).setPointerSpeed(v);
+  }
+
+  void toggleCtrl() => state = state.copyWith(ctrlPressed: !state.ctrlPressed);
+  void toggleAlt() => state = state.copyWith(altPressed: !state.altPressed);
+  void toggleShift() => state = state.copyWith(shiftPressed: !state.shiftPressed);
+  void toggleWin() => state = state.copyWith(winPressed: !state.winPressed);
+
+  void resetModifiers() => state = state.copyWith(
+        ctrlPressed: false,
+        altPressed: false,
+        shiftPressed: false,
+        winPressed: false,
+      );
+}
+
+final touchpadViewModelProvider =
+    NotifierProvider<TouchpadViewModel, TouchpadState>(TouchpadViewModel.new);

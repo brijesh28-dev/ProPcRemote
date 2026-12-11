@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pc-host-and-cli:
+    name: Windows PC Host & CLI (.NET 10)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run xUnit tests
+        run: dotnet test PC/Tests/ProPcRemote.Tests.csproj -c Release --verbosity normal
+
+      - name: Build Windows Host
+        run: dotnet build PC/ProPcRemote.csproj -c Release --no-restore
+
+      - name: Build Headless CLI
+        run: dotnet build PC/Cli/ProPcRemote.Cli.csproj -c Release --no-restore
+
+  mobile-flutter:
+    name: Mobile Client (Flutter)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Mobile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze --fatal-infos
+
+      - name: Run unit & widget tests
+        run: flutter test --reporter expanded
