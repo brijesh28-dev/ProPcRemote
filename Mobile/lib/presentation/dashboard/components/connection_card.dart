@@ -82,36 +82,38 @@ Future<void> showManualIpConnectDialog(BuildContext context, WidgetRef ref) asyn
     },
   );
 
-  if (confirmed == true && context.mounted) {
-    final port = int.tryParse(portCtrl.text.trim()) ?? 45556;
-    final ok = await ref.read(networkServiceProvider.notifier).connectToIp(
-          ipCtrl.text.trim(),
-          port: port,
-          pin: pinCtrl.text.trim().isEmpty ? null : pinCtrl.text.trim(),
+  try {
+    if (confirmed == true && context.mounted) {
+      final host = ipCtrl.text.trim();
+      final port = int.tryParse(portCtrl.text.trim()) ?? 45556;
+      final pin = pinCtrl.text.trim().isEmpty ? null : pinCtrl.text.trim();
+      final ok = await ref.read(networkServiceProvider.notifier).connectToIp(
+            host,
+            port: port,
+            pin: pin,
+          );
+      if (context.mounted) {
+        final statusMsg = ref.read(networkServiceProvider).statusMessage;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ok
+                  ? 'Connected to $host!'
+                  : (statusMsg ?? 'Connection failed. Check IP, PIN, and firewall.'),
+            ),
+          ),
         );
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(ok ? 'Connected to ${ipCtrl.text.trim()}!' : 'Connection failed. Check IP, PIN, and firewall.'),
-        ),
-      );
+      }
     }
+  } finally {
+    ipCtrl.dispose();
+    portCtrl.dispose();
+    pinCtrl.dispose();
   }
 }
 
 class ConnectionCard extends ConsumerWidget {
-  final String pcName;
-  final String connectionType;
-  final String connectionQuality;
-  final int latencyMs;
-
-  const ConnectionCard({
-    super.key,
-    required this.pcName,
-    required this.connectionType,
-    required this.connectionQuality,
-    required this.latencyMs,
-  });
+  const ConnectionCard({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -121,13 +123,13 @@ class ConnectionCard extends ConsumerWidget {
 
     final isConnected = netState.isConnected;
     final isDiscovering = netState.isDiscovering;
-    final displayName = netState.connectedHost ?? pcName;
+    final displayName = netState.connectedHost ?? 'Windows PC';
     final displayIp = netState.connectedIp;
     final safeMode = netState.telemetry?.safeMode ?? false;
 
     final statusColor = isConnected ? p.success : (isDiscovering ? p.secondary : p.textMuted);
     final statusText = isConnected
-        ? (safeMode ? 'Encrypted v2 · Safe Mode' : 'Encrypted Bridge v2')
+        ? (safeMode ? 'Encrypted v3 · Safe Mode' : 'Encrypted Bridge v3')
         : (netState.statusMessage ?? (isDiscovering ? 'Searching LAN…' : 'Offline'));
 
     return Padding(
@@ -142,7 +144,10 @@ class ConnectionCard extends ConsumerWidget {
           ),
         ),
         padding: const EdgeInsets.all(14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
           children: [
             Container(
               width: 42,
@@ -268,6 +273,49 @@ class ConnectionCard extends ConsumerWidget {
                   ),
                 ],
               ),
+          ],
+        ),
+            if (netState.savedPcs.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final pc in netState.savedPcs) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: Icon(
+                            pc.pcIdPubB64 == netState.trustedPcPubB64 && isConnected
+                                ? Icons.check_circle
+                                : Icons.desktop_windows_outlined,
+                            size: 16,
+                            color: pc.pcIdPubB64 == netState.trustedPcPubB64 && isConnected
+                                ? p.success
+                                : p.textSecondary,
+                          ),
+                          label: Text(pc.name, style: TextStyle(fontSize: 12, color: p.textPrimary)),
+                          backgroundColor: p.surfaceInset,
+                          side: BorderSide(color: p.border),
+                          onPressed: () => network.switchSavedPc(pc.pcIdPubB64),
+                        ),
+                      ),
+                      if (!isConnected && (pc.macAddress?.isNotEmpty ?? false))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            avatar: Icon(Icons.power_settings_new, size: 16, color: p.primary),
+                            label: Text('Wake ${pc.name}', style: TextStyle(fontSize: 12, color: p.primary)),
+                            backgroundColor: p.surfaceInset,
+                            side: BorderSide(color: p.primary.withValues(alpha: 0.4)),
+                            onPressed: () => network.wakeSavedPc(pc.pcIdPubB64),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

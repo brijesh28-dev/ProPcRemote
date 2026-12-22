@@ -7,7 +7,9 @@ import '../../settings/settings_viewmodel.dart';
 import '../controls_viewmodel.dart';
 
 class ApplicationsSection extends ConsumerStatefulWidget {
-  const ApplicationsSection({super.key});
+  final bool showAllProcesses;
+
+  const ApplicationsSection({super.key, this.showAllProcesses = false});
 
   @override
   ConsumerState<ApplicationsSection> createState() =>
@@ -31,7 +33,12 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        ref.read(controlsViewModelProvider.notifier).refreshRunningApps();
+        final vm = ref.read(controlsViewModelProvider.notifier);
+        if (widget.showAllProcesses) {
+          vm.refreshRunningProcesses();
+        } else {
+          vm.refreshRunningApps();
+        }
       }
     });
   }
@@ -69,14 +76,26 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
         ),
       );
       if (ok != true) return;
-      if (settings.biometricEnabled) {
-        final authed = await ref
-            .read(biometricAuthProvider)
-            .authenticate(reason: 'Force-kill ${app.name}');
-        if (!authed) return;
-      }
     }
-    ref.read(controlsViewModelProvider.notifier).killApp(app.pid);
+    if (settings.biometricEnabled) {
+      final authed = await ref
+          .read(biometricAuthProvider)
+          .authenticate(reason: 'Force-kill ${app.name}');
+      if (!authed) return;
+    }
+    final err = await ref
+        .read(controlsViewModelProvider.notifier)
+        .killApp(app.pid, isProcessView: widget.showAllProcesses);
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
+  Future<void> _runAndNotify(Future<String?> action) async {
+    final err = await action;
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
   }
 
   @override
@@ -84,45 +103,51 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
     final p = context.palette;
     final state = ref.watch(controlsViewModelProvider);
     final vm = ref.read(controlsViewModelProvider.notifier);
+    final list = widget.showAllProcesses ? state.runningProcesses : state.runningApps;
+    final isLoading = widget.showAllProcesses ? state.isLoadingProcesses : state.isLoadingApps;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'QUICK LAUNCH',
-            style: TextStyle(
-              color: p.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.2,
+          if (!widget.showAllProcesses) ...[
+            Text(
+              'QUICK LAUNCH',
+              style: TextStyle(
+                color: p.textMuted,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.2,
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _quickApps
-                .map(
-                  (item) => ActionChip(
-                    backgroundColor: p.surface,
-                    side: BorderSide(color: p.border),
-                    avatar: Icon(item.$3, size: 16, color: p.primary),
-                    label: Text(
-                      item.$2,
-                      style: TextStyle(color: p.textPrimary, fontSize: 12),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _quickApps
+                  .map(
+                    (item) => ActionChip(
+                      backgroundColor: p.surface,
+                      side: BorderSide(color: p.border),
+                      avatar: Icon(item.$3, size: 16, color: p.primary),
+                      label: Text(
+                        item.$2,
+                        style: TextStyle(color: p.textPrimary, fontSize: 12),
+                      ),
+                      onPressed: () => _runAndNotify(vm.launchApp(item.$1)),
                     ),
-                    onPressed: () => vm.launchApp(item.$1),
-                  ),
-                )
-                .toList(),
-          ),
-          const SizedBox(height: 20),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 20),
+          ],
           Row(
             children: [
               Text(
-                'RUNNING WINDOWS (${state.runningApps.length})',
+                widget.showAllProcesses
+                    ? 'RUNNING PROCESSES (${list.length})'
+                    : 'RUNNING WINDOWS (${list.length})',
                 style: TextStyle(
                   color: p.textMuted,
                   fontSize: 12,
@@ -132,7 +157,7 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
               ),
               const Spacer(),
               IconButton(
-                icon: state.isLoadingApps
+                icon: isLoading
                     ? SizedBox(
                         width: 16,
                         height: 16,
@@ -146,11 +171,15 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                         size: 18,
                         color: p.textSecondary,
                       ),
-                onPressed: state.isLoadingApps ? null : vm.refreshRunningApps,
+                onPressed: isLoading
+                    ? null
+                    : (widget.showAllProcesses
+                        ? vm.refreshRunningProcesses
+                        : vm.refreshRunningApps),
               ),
             ],
           ),
-          if (state.runningApps.isEmpty)
+          if (list.isEmpty)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(16),
@@ -161,8 +190,10 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
               ),
               child: Text(
                 state.isConnected
-                    ? 'No windowed apps returned. Tap refresh to query PC.'
-                    : 'Connect to PC to inspect and switch running apps.',
+                    ? (widget.showAllProcesses
+                        ? 'No processes loaded yet. Tap refresh to query PC.'
+                        : 'No windowed apps returned. Tap refresh to query PC.')
+                    : 'Connect to PC to inspect and manage running tasks.',
                 style: TextStyle(color: p.textMuted, fontSize: 13),
               ),
             )
@@ -170,10 +201,10 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: state.runningApps.length,
+              itemCount: list.length,
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
-                final app = state.runningApps[index];
+                final app = list[index];
                 return Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -216,6 +247,26 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                           ],
                         ),
                       ),
+                      if (!widget.showAllProcesses) ...[
+                        IconButton(
+                          icon: Icon(
+                            Icons.minimize_rounded,
+                            size: 18,
+                            color: p.textSecondary,
+                          ),
+                          tooltip: 'Minimize window',
+                          onPressed: () => _runAndNotify(vm.minimizeApp(app.pid)),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.crop_square_rounded,
+                            size: 17,
+                            color: p.textSecondary,
+                          ),
+                          tooltip: 'Maximize / restore window',
+                          onPressed: () => _runAndNotify(vm.maximizeApp(app.pid)),
+                        ),
+                      ],
                       IconButton(
                         icon: Icon(
                           Icons.open_in_new_rounded,
@@ -223,7 +274,7 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                           color: p.primary,
                         ),
                         tooltip: 'Focus window',
-                        onPressed: () => vm.focusApp(app.pid),
+                        onPressed: () => _runAndNotify(vm.focusApp(app.pid)),
                       ),
                       IconButton(
                         icon: Icon(
@@ -232,7 +283,9 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                           color: p.textSecondary,
                         ),
                         tooltip: 'Close gracefully',
-                        onPressed: () => vm.closeApp(app.pid),
+                        onPressed: () => _runAndNotify(
+                          vm.closeApp(app.pid, isProcessView: widget.showAllProcesses),
+                        ),
                       ),
                       IconButton(
                         icon: Icon(

@@ -76,9 +76,9 @@ Plaintext frames inside decrypted `ENC:` payloads optionally begin with `REQ:<id
 | :--- | :--- | :--- |
 | `MOUSE:` | `MOVE:<dx>:<dy>`, `LCLICK`, `LDOWN`, `LUP`, `RCLICK`, `MCLICK`, `DCLICK`, `SCROLL:<delta>` | Ordered per-client `Channel` (bounded `256`, drop-oldest); fire-and-forget unless prefixed with `REQ:` |
 | `KEY:` | `TYPE:<text>`, `PRESS:<key>`, `CHORD:<mods>|<key>`, `COPY`, `PASTE`, `ALTTAB`, `TASKMANAGER`, `F1`–`F12` | Ordered per-client `Channel`; gated by `AllowInput` |
-| `GET:` | `SYSINFO`, `CLIPBOARD`, `SCREENSHOT`, `APPS` | Thread-pool worker returning `RSP:SYSINFO:...`, `RSP:APPS:...`, etc. |
-| `SET:` | `CLIPBOARD:<txt>`, `VOLUME:<0-100>`, `MUTE:<0|1>`, `BRIGHTNESS:<0-100>` | Core Audio COM & WMI display brightness |
+| `GET:` | `SYSINFO`, `CLIPBOARD`, `SCREENSHOT`, `APPS`, `PROCESSES`, `DISPLAYS` | Thread-pool worker returning `RSP:SYSINFO:...`, `RSP:APPS:...`, `RSP:PROCESSES:...`, `RSP:DISPLAYS:...`, etc. |
+| `SET:` | `CLIPBOARD:<txt>`, `VOLUME:<0-100>`, `MUTE:<0|1>`, `BRIGHTNESS:<0-100>`, `DISPLAY:<id>` | Core Audio COM, WMI display brightness, and target display selection |
 | `APP:` | `FOCUS:<pid>`, `CLOSE:<pid>`, `KILL:<pid>`, `LAUNCH:<appKey>` | `APP:KILL` blocked under `SafeMode` |
 | `FILE:` | `LIST:<path>`, `INBOX`, `QUICK`, `INFO:<path>`, `HASH:<path>`, `PARTSIZE:<path>`, `GET:<path>`, `GETCHUNK:<path>\|<off>\|<len>`, `PUTCHUNK:<path>\|<off>\|<last>\|<b64>`, `PUTDONE:<path>\|<sha256>`, `TRANSFER_ACK:<id>\|<status>\|<done>\|<bps>\|<peak>`, `OPEN:<path>`, `MKDIR:<path>`, `RENAME:...`, `DELETE:...` | `4x` pipelined `1 MB` slices up to `512 MB`; SHA-256 verified; guarded against `%LOCALAPPDATA%\ProPcRemote`, symlinks/junctions, UNC, DOS device paths |
 | `FILE_OFFER:` / `FILE_OFFER_CANCEL:` | `<id>\|<sizeBytes>\|<sha256>\|<pcPathB64>\|<nameB64>` | Server-pushed PC → Phone file transfer offer over encrypted `ENC2:` channel |
-| `CMD:` | `Lock`, `Sleep`, `Restart`, `Shutdown`, `PlayPause`, `NextTrack`, `PrevTrack`, `TurnOffDisplay`, `CommandPrompt`, `PowerShell`, `EmptyRecycleBin`, `KillUnresponsive`, `TaskManager`, `ToggleWifi`, `ToggleBluetooth` | Destructive/shell commands blocked under `SafeMode` or `AllowPowerControls=false` |
+| `CMD:` | `Lock`, `Sleep`, `Restart`, `Shutdown`, `PlayPause`, `NextTrack`, `PrevTrack`, `TurnOffDisplay`, `SetPowerMode\|<Saver\|Balanced\|Performance>`, `CommandPrompt`, `PowerShell`, `EmptyRecycleBin`, `KillUnresponsive`, `TaskManager`, `ToggleWifi`, `ToggleBluetooth`, `Screenshot` | Destructive/shell commands blocked under `SafeMode` or `AllowPowerControls=false` |

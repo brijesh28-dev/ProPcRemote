@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'saved_pc_profile.dart';
+export 'saved_pc_profile.dart';
 
 @immutable
 class DriveTelemetry {
   final String letter;
+  final String label;
   final double totalGb;
   final double freeGb;
 
   const DriveTelemetry({
     required this.letter,
+    this.label = 'Local Disk',
     required this.totalGb,
     required this.freeGb,
   });
@@ -16,22 +20,57 @@ class DriveTelemetry {
   double get usedGb => (totalGb - freeGb).clamp(0.0, totalGb);
   double get usedPercent => totalGb > 0 ? (usedGb / totalGb).clamp(0.0, 1.0) : 0.0;
 
-  factory DriveTelemetry.fromJson(Map<String, dynamic> json) => DriveTelemetry(
-        letter: json['letter'] as String? ?? '?',
-        totalGb: (json['totalGb'] as num?)?.toDouble() ?? 0.0,
-        freeGb: (json['freeGb'] as num?)?.toDouble() ?? 0.0,
-      );
+  factory DriveTelemetry.fromJson(Map<String, dynamic> json) {
+    final rawLabel = (json['label'] as String? ?? '').trim();
+    return DriveTelemetry(
+      letter: json['letter'] as String? ?? '?',
+      label: rawLabel.isEmpty ? 'Local Disk' : rawLabel,
+      totalGb: (json['totalGb'] as num?)?.toDouble() ?? 0.0,
+      freeGb: (json['freeGb'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is DriveTelemetry &&
           letter == other.letter &&
+          label == other.label &&
           totalGb == other.totalGb &&
           freeGb == other.freeGb;
 
   @override
-  int get hashCode => Object.hash(letter, totalGb, freeGb);
+  int get hashCode => Object.hash(letter, label, totalGb, freeGb);
+}
+
+@immutable
+class DisplayInfo {
+  final String id;
+  final String name;
+  final bool isPrimary;
+
+  const DisplayInfo({
+    required this.id,
+    required this.name,
+    this.isPrimary = false,
+  });
+
+  factory DisplayInfo.fromJson(Map<String, dynamic> json) => DisplayInfo(
+        id: json['id'] as String? ?? 'Primary',
+        name: json['name'] as String? ?? 'Primary',
+        isPrimary: json['primary'] as bool? ?? false,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DisplayInfo &&
+          id == other.id &&
+          name == other.name &&
+          isPrimary == other.isPrimary;
+
+  @override
+  int get hashCode => Object.hash(id, name, isPrimary);
 }
 
 @immutable
@@ -51,6 +90,12 @@ class TelemetryData {
   final int volumePercent;
   final bool isMuted;
   final bool nightLight;
+  final String powerMode;
+  final bool isMediaPlaying;
+  final String mediaTitle;
+  final String mediaArtist;
+  final double cursorX;
+  final double cursorY;
   final bool safeMode;
   final String activeWindowTitle;
 
@@ -70,6 +115,12 @@ class TelemetryData {
     this.volumePercent = -1,
     this.isMuted = false,
     this.nightLight = false,
+    this.powerMode = 'Balanced',
+    this.isMediaPlaying = false,
+    this.mediaTitle = '',
+    this.mediaArtist = '',
+    this.cursorX = 0.5,
+    this.cursorY = 0.5,
     this.safeMode = false,
     this.activeWindowTitle = '',
   });
@@ -94,6 +145,14 @@ class TelemetryData {
       volumePercent: (json['volumePercent'] as num?)?.toInt() ?? -1,
       isMuted: json['isMuted'] as bool? ?? false,
       nightLight: json['nightLight'] as bool? ?? false,
+      powerMode: (json['powerMode'] as String?)?.isNotEmpty == true
+          ? json['powerMode'] as String
+          : 'Balanced',
+      isMediaPlaying: json['isMediaPlaying'] as bool? ?? false,
+      mediaTitle: json['mediaTitle'] as String? ?? '',
+      mediaArtist: json['mediaArtist'] as String? ?? '',
+      cursorX: (json['cursorX'] as num?)?.toDouble() ?? 0.5,
+      cursorY: (json['cursorY'] as num?)?.toDouble() ?? 0.5,
       safeMode: json['safeMode'] as bool? ?? false,
       activeWindowTitle: json['activeWindowTitle'] as String? ?? '',
     );
@@ -118,6 +177,12 @@ class TelemetryData {
           volumePercent == other.volumePercent &&
           isMuted == other.isMuted &&
           nightLight == other.nightLight &&
+          powerMode == other.powerMode &&
+          isMediaPlaying == other.isMediaPlaying &&
+          mediaTitle == other.mediaTitle &&
+          mediaArtist == other.mediaArtist &&
+          cursorX == other.cursorX &&
+          cursorY == other.cursorY &&
           safeMode == other.safeMode &&
           activeWindowTitle == other.activeWindowTitle;
 
@@ -132,6 +197,11 @@ class TelemetryData {
         volumePercent,
         isMuted,
         nightLight,
+        powerMode,
+        isMediaPlaying,
+        mediaTitle,
+        cursorX,
+        cursorY,
         safeMode,
         activeWindowTitle,
         Object.hashAll(drives),
@@ -184,6 +254,8 @@ class QrPairingPayload {
   final String pin;
   final String? qrSecret;
   final String? pcIdentityPubB64;
+  final String? macAddress;
+  final String? hostName;
 
   const QrPairingPayload({
     required this.version,
@@ -192,6 +264,8 @@ class QrPairingPayload {
     required this.pin,
     this.qrSecret,
     this.pcIdentityPubB64,
+    this.macAddress,
+    this.hostName,
   });
 
   static QrPairingPayload? tryParse(String raw) {
@@ -203,6 +277,8 @@ class QrPairingPayload {
       final pin = (decoded['pin'] as String?) ?? (decoded['key'] as String?) ?? '';
       final qrSecret = decoded['qrSecret'] as String?;
       final pcPub = decoded['pub'] as String?;
+      final mac = decoded['mac'] as String?;
+      final name = decoded['name'] as String?;
       final primary = (decoded['host'] as String?) ?? (decoded['ip'] as String?) ?? '';
       final hosts = <String>{
         if (decoded['hosts'] is List)
@@ -220,6 +296,8 @@ class QrPairingPayload {
         pin: pin,
         qrSecret: qrSecret,
         pcIdentityPubB64: pcPub,
+        macAddress: (mac != null && mac.trim().isNotEmpty) ? mac.trim() : null,
+        hostName: (name != null && name.trim().isNotEmpty) ? name.trim() : null,
       );
     } catch (_) {
       return null;
@@ -273,6 +351,9 @@ class NetworkState {
   final int txPacketCount;
   final int rxPacketCount;
   final List<String> diagnosticsLog;
+  final String? sasCode;
+  final String? pcMacAddress;
+  final List<SavedPcProfile> savedPcs;
 
   const NetworkState({
     this.isConnected = false,
@@ -289,6 +370,9 @@ class NetworkState {
     this.txPacketCount = 0,
     this.rxPacketCount = 0,
     this.diagnosticsLog = const [],
+    this.sasCode,
+    this.pcMacAddress,
+    this.savedPcs = const [],
   });
 
   NetworkState copyWith({
@@ -311,6 +395,10 @@ class NetworkState {
     int? txPacketCount,
     int? rxPacketCount,
     List<String>? diagnosticsLog,
+    String? sasCode,
+    bool clearSasCode = false,
+    String? pcMacAddress,
+    List<SavedPcProfile>? savedPcs,
   }) {
     return NetworkState(
       isConnected: isConnected ?? this.isConnected,
@@ -327,6 +415,9 @@ class NetworkState {
       txPacketCount: txPacketCount ?? this.txPacketCount,
       rxPacketCount: rxPacketCount ?? this.rxPacketCount,
       diagnosticsLog: diagnosticsLog ?? this.diagnosticsLog,
+      sasCode: clearSasCode ? null : (sasCode ?? this.sasCode),
+      pcMacAddress: pcMacAddress ?? this.pcMacAddress,
+      savedPcs: savedPcs ?? this.savedPcs,
     );
   }
 }

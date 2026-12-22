@@ -1,18 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/providers/app_providers.dart';
 import '../../core/services/network_service.dart';
 import '../settings/settings_viewmodel.dart';
 
-enum TouchpadMode { touchpad, keyboard, hybrid }
+enum TouchpadMode { touchpad, keyboard, hybrid, present }
 
-class MockShortcut {
+class QuickShortcut {
   final String label;
   final String keys;
   final IconData icon;
   final String rawCmd;
 
-  const MockShortcut(this.label, this.keys, this.icon, {this.rawCmd = ''});
+  const QuickShortcut(this.label, this.keys, this.icon, {this.rawCmd = ''});
 }
 
 @immutable
@@ -32,7 +33,7 @@ class TouchpadState {
   final bool altPressed;
   final bool shiftPressed;
   final bool winPressed;
-  final List<MockShortcut> quickShortcuts;
+  final List<QuickShortcut> quickShortcuts;
 
   const TouchpadState({
     required this.currentMode,
@@ -69,7 +70,7 @@ class TouchpadState {
     bool? altPressed,
     bool? shiftPressed,
     bool? winPressed,
-    List<MockShortcut>? quickShortcuts,
+    List<QuickShortcut>? quickShortcuts,
   }) {
     return TouchpadState(
       currentMode: currentMode ?? this.currentMode,
@@ -93,19 +94,33 @@ class TouchpadState {
 }
 
 class TouchpadViewModel extends Notifier<TouchpadState> {
+  static const Duration _telemetryCursorSettleWindow = Duration(milliseconds: 500);
+
   double _pendingDx = 0;
   double _pendingDy = 0;
   Timer? _coalesceTimer;
+  bool _isPointerActive = false;
+  DateTime? _lastLocalMoveAt;
 
   @override
   TouchpadState build() {
     ref.onDispose(() => _coalesceTimer?.cancel());
 
-    ref.listen(networkServiceProvider, (_, next) {
+    ref.listen(networkServiceProvider, (prev, next) {
+      final t = next.telemetry;
+      final telemetryChanged = t != null && t != prev?.telemetry;
+      final now = ref.read(clockProvider).now();
+      final inLocalMoveHold = _isPointerActive ||
+          (_lastLocalMoveAt != null &&
+              now.difference(_lastLocalMoveAt!) < _telemetryCursorSettleWindow);
+      final shouldSyncCursor = telemetryChanged && !inLocalMoveHold;
+
       state = state.copyWith(
         isConnected: next.isConnected,
         connectedHost: next.connectedHost ?? 'Windows PC',
         latencyMs: next.latencyMs,
+        cursorX: shouldSyncCursor ? t.cursorX.clamp(0.0, 1.0) : state.cursorX,
+        cursorY: shouldSyncCursor ? t.cursorY.clamp(0.0, 1.0) : state.cursorY,
       );
     });
 
@@ -125,8 +140,8 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       isConnected: net.isConnected,
       connectedHost: net.connectedHost ?? 'Windows PC',
       latencyMs: net.latencyMs,
-      cursorX: 0.5,
-      cursorY: 0.5,
+      cursorX: net.telemetry?.cursorX.clamp(0.0, 1.0) ?? 0.5,
+      cursorY: net.telemetry?.cursorY.clamp(0.0, 1.0) ?? 0.5,
       isDragLocked: false,
       sensitivity: settings.pointerSpeed,
       naturalScrolling: settings.naturalScrolling,
@@ -136,12 +151,12 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       shiftPressed: false,
       winPressed: false,
       quickShortcuts: const [
-        MockShortcut('Copy', 'Ctrl+C', Icons.copy, rawCmd: 'KEY:COPY'),
-        MockShortcut('Paste', 'Ctrl+V', Icons.paste, rawCmd: 'KEY:PASTE'),
-        MockShortcut('Switch', 'Alt+Tab', Icons.flip_to_front, rawCmd: 'KEY:ALTTAB'),
-        MockShortcut('Desktop', 'Win+D', Icons.desktop_windows, rawCmd: 'KEY:SHOWDESKTOP'),
-        MockShortcut('Task Mgr', 'Ctrl+Shift+Esc', Icons.monitor_heart, rawCmd: 'KEY:TASKMANAGER'),
-        MockShortcut('Lock', 'Win+L', Icons.lock_outline, rawCmd: 'CMD:Lock'),
+        QuickShortcut('Copy', 'Ctrl+C', Icons.copy, rawCmd: 'KEY:COPY'),
+        QuickShortcut('Paste', 'Ctrl+V', Icons.paste, rawCmd: 'KEY:PASTE'),
+        QuickShortcut('Switch', 'Alt+Tab', Icons.flip_to_front, rawCmd: 'KEY:ALTTAB'),
+        QuickShortcut('Desktop', 'Win+D', Icons.desktop_windows, rawCmd: 'KEY:SHOWDESKTOP'),
+        QuickShortcut('Task Mgr', 'Ctrl+Shift+Esc', Icons.monitor_heart, rawCmd: 'KEY:TASKMANAGER'),
+        QuickShortcut('Lock', 'Win+L', Icons.lock_outline, rawCmd: 'CMD:Lock'),
       ],
     );
   }
@@ -150,20 +165,34 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
 
   void setMode(TouchpadMode mode) => state = state.copyWith(currentMode: mode);
 
+  void onPointerStart() {
+    _isPointerActive = true;
+  }
+
+  void onPointerEnd() {
+    _isPointerActive = false;
+    if (_coalesceTimer != null) {
+      _coalesceTimer!.cancel();
+      _flushPendingMove();
+    }
+  }
+
   void onPanUpdate(double dx, double dy) {
     final sens = 1.0 + state.sensitivity * 3.0;
     if (state.scrollMode) {
       final dir = state.naturalScrolling ? 1 : -1;
       final delta = (dy * sens * 25 * dir).round();
       if (delta != 0) _net.sendRaw('MOUSE:SCROLL:$delta');
-    } else {
-      _pendingDx += dx * sens;
-      _pendingDy += dy * sens;
-      _coalesceTimer ??= Timer(const Duration(milliseconds: 16), _flushPendingMove);
+      return;
     }
 
-    final newX = (state.cursorX + dx * 0.003).clamp(0.0, 1.0);
-    final newY = (state.cursorY + dy * 0.003).clamp(0.0, 1.0);
+    _lastLocalMoveAt = ref.read(clockProvider).now();
+    _pendingDx += dx * sens;
+    _pendingDy += dy * sens;
+    _coalesceTimer ??= Timer(const Duration(milliseconds: 16), _flushPendingMove);
+
+    final newX = (state.cursorX + dx * sens * 0.0012).clamp(0.0, 1.0);
+    final newY = (state.cursorY + dy * sens * 0.0012).clamp(0.0, 1.0);
     state = state.copyWith(cursorX: newX, cursorY: newY);
   }
 
@@ -181,6 +210,7 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
     _pendingDx -= rdx;
     _pendingDy -= rdy;
     if (rdx != 0 || rdy != 0) {
+      _lastLocalMoveAt = ref.read(clockProvider).now();
       _net.sendRaw('MOUSE:MOVE:$rdx:$rdy');
     }
   }

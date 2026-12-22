@@ -96,18 +96,31 @@ namespace ProPcRemote
             public string? ErrorMessage;
             public readonly Stopwatch TotalSw = Stopwatch.StartNew();
             public readonly Stopwatch WindowSw = Stopwatch.StartNew();
+            private readonly Dictionary<long, int> _chunksByOffset = new();
             public bool IsActive => Status is TransferStatus.Queued or TransferStatus.Transferring or TransferStatus.Verifying;
 
-            public void RecordBytes(int added, long? totalOverride = null)
+            public void RecordBytes(int added, long? totalOverride = null, long? offset = null)
             {
                 if (totalOverride.HasValue && totalOverride.Value > TotalBytes)
                     TotalBytes = totalOverride.Value;
 
-                TransferredBytes += added;
+                int effectiveAdded = added;
+                if (offset.HasValue)
+                {
+                    if (_chunksByOffset.TryGetValue(offset.Value, out int prevLen))
+                    {
+                        if (added <= prevLen)
+                            return; // Duplicate / retried identical chunk; ignore to avoid inflating progress
+                        effectiveAdded = added - prevLen;
+                    }
+                    _chunksByOffset[offset.Value] = added;
+                }
+
+                TransferredBytes += effectiveAdded;
                 if (TotalBytes > 0 && TransferredBytes > TotalBytes)
                     TransferredBytes = TotalBytes;
 
-                WindowBytes += added;
+                WindowBytes += effectiveAdded;
                 long winMs = WindowSw.ElapsedMilliseconds;
                 if (winMs >= 120)
                 {
@@ -238,7 +251,7 @@ namespace ProPcRemote
                 }
 
                 entry.Status = TransferStatus.Transferring;
-                entry.RecordBytes(chunkBytes, fileTotalBytes);
+                entry.RecordBytes(chunkBytes, fileTotalBytes, offset);
 
                 if (fileTotalBytes > 0 && entry.TransferredBytes >= fileTotalBytes)
                 {
@@ -280,7 +293,7 @@ namespace ProPcRemote
 
                 entry.Status = TransferStatus.Transferring;
                 long estTotal = knownTotal ?? Math.Max(entry.TotalBytes, offset + chunkBytes);
-                entry.RecordBytes(chunkBytes, estTotal);
+                entry.RecordBytes(chunkBytes, estTotal, offset);
 
                 if (isFinal)
                 {

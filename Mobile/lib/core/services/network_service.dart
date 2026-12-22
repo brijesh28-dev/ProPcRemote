@@ -1,25 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../data/repositories/phone_file_repository.dart';
+import '../../data/transport/pairing_handshake.dart';
+import '../../data/transport/remote_socket_transport.dart';
+import '../../data/transport/udp_discovery_client.dart';
+import '../../data/transport/wol_service.dart';
 import '../models/protocol_models.dart';
+import '../protocol/remote_result.dart';
 import '../providers/app_providers.dart';
-import '../security/crypto_service.dart';
-import '../security/protocol_v2_codec.dart';
 
 export '../models/protocol_models.dart';
 
+/// Thin Riverpod connection orchestrator delegating UDP discovery, TCP binary/text framing,
+/// cryptography, and Protocol v2 handshake mechanics to focused data/transport modules.
 class NetworkService extends Notifier<NetworkState> {
-  RawDatagramSocket? _udpSocket;
-  Socket? _tcpSocket;
-  Timer? _discoveryTimer;
+  final RemoteSocketTransport _transport = RemoteSocketTransport();
+  final UdpDiscoveryClient _discovery = UdpDiscoveryClient(discoveryPort: 45555);
+
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
-  final BoundedLineDecoder _lineDecoder =
-      BoundedLineDecoder(maxLineBytes: ProtocolV2Codec.maxPreAuthLineBytes);
-  final CryptoService _crypto = CryptoService();
-  Future<void> _txChain = Future.value();
 
   String? _pairingPin;
   String? _pairTokenB64;
@@ -30,29 +32,23 @@ class NetworkService extends Notifier<NetworkState> {
   int _lastPort = 45556;
   bool _autoConnectEnabled = true;
   bool _autoReconnectEnabled = true;
+  bool _developerMode = false;
+  String? _deviceNameOverride;
 
   bool _manualDisconnect = false;
   bool _connectingFromQr = false;
   bool _isConnecting = false;
   bool _authFailed = false;
+  bool _supportsBin3 = false;
   int _connectionEpoch = 0;
   int _reconnectAttempts = 0;
+  int _pingsSinceLastRx = 0;
   DateTime? _lastPingSentAt;
   DateTime? _lastRxAt;
 
-  // Active Protocol v2 handshake scratch state
-  bool _handshakeComplete = false;
-  String? _pendingPinOverride;
-  String? _pendingQrSecretOverride;
-  String? _pendingExpectedPcPubB64;
-  bool _pendingAllowNewPc = false;
-  String? _pendingPcIdPubB64;
-  String? _pendingTranscript;
-  List<int>? _pendingAuthSecret;
+  PairingHandshakeCoordinator? _handshake;
   Completer<bool>? _authCompleter;
 
-  int _nextReqId = 0;
-  final Map<int, Completer<String?>> _pendingQueries = {};
   final StreamController<IncomingFileOffer> _offerController =
       StreamController<IncomingFileOffer>.broadcast();
   final StreamController<String> _cancelledOfferController =
@@ -60,14 +56,16 @@ class NetworkService extends Notifier<NetworkState> {
 
   Stream<IncomingFileOffer> get incomingFileOffers => _offerController.stream;
   Stream<String> get cancelledOfferIds => _cancelledOfferController.stream;
+  bool get supportsBin3 => _supportsBin3;
 
-  static const int _discoveryPort = 45555;
   static const String _lastHostPrefKey = 'last_pc_host';
   static const String _lastPortPrefKey = 'last_pc_port';
+  static const String _savedPcsPrefKey = 'saved_pc_profiles_v1';
 
   @override
   NetworkState build() {
     ref.onDispose(_disposeResources);
+    _wireTransportCallbacks();
 
     Future.microtask(() async {
       await _initIdentityAndPrefs();
@@ -82,17 +80,26 @@ class NetworkService extends Notifier<NetworkState> {
     return const NetworkState();
   }
 
+  void _wireTransportCallbacks() {
+    _transport.onTxPacket = (_) {
+      state = state.copyWith(txPacketCount: state.txPacketCount + 1);
+    };
+    _transport.onRxPacket = () {
+      _lastRxAt = ref.read(clockProvider).now();
+      _pingsSinceLastRx = 0;
+      state = state.copyWith(rxPacketCount: state.rxPacketCount + 1);
+    };
+    _transport.onLog = _log;
+    _transport.onDisconnected = () => _handleDisconnect(_connectionEpoch);
+    _transport.onTextLine = (line) => _handleServerLine(line, _connectionEpoch);
+  }
+
   void _disposeResources() {
     _connectionEpoch++;
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();
-    _discoveryTimer?.cancel();
-    _udpSocket?.close();
-    _closeActiveSocket();
-    for (final c in _pendingQueries.values) {
-      if (!c.isCompleted) c.complete(null);
-    }
-    _pendingQueries.clear();
+    _discovery.stop();
+    unawaited(_transport.dispose());
     unawaited(_offerController.close());
     unawaited(_cancelledOfferController.close());
   }
@@ -106,6 +113,10 @@ class NetworkService extends Notifier<NetworkState> {
     _lastPort = prefs.getInt(_lastPortPrefKey) ?? 45556;
     _autoConnectEnabled = prefs.getBool('set_autoConnect') ?? true;
     _autoReconnectEnabled = prefs.getBool('set_autoReconnect') ?? true;
+    _developerMode = prefs.getBool('set_developerMode') ?? false;
+    final savedDevName = prefs.getString('set_deviceName');
+    _deviceNameOverride =
+        (savedDevName != null && savedDevName.trim().isNotEmpty) ? savedDevName.trim() : null;
 
     var deviceId = creds.deviceId;
     var needsSave = false;
@@ -125,12 +136,12 @@ class NetworkService extends Notifier<NetworkState> {
       } catch (_) {}
     }
 
-    final pubBytes = await _crypto.generateKeyPair(savedPrivateKey: savedPriv);
+    final pubBytes = await _transport.crypto.generateKeyPair(savedPrivateKey: savedPriv);
     _pubKeyB64 = base64Encode(pubBytes);
 
     var privB64 = creds.privateKeyB64;
     if (savedPriv == null) {
-      final privBytes = await _crypto.extractPrivateKey();
+      final privBytes = await _transport.crypto.extractPrivateKey();
       privB64 = base64Encode(privBytes);
       needsSave = true;
     }
@@ -145,11 +156,14 @@ class NetworkService extends Notifier<NetworkState> {
     _pairTokenB64 = creds.pairTokenB64;
     _trustedPcPubB64 = creds.trustedPcPubB64;
 
+    final savedPcs = SavedPcProfile.decodeList(prefs.getString(_savedPcsPrefKey));
+
     state = state.copyWith(
       deviceId: _deviceId,
       mobilePubKeyB64: _pubKeyB64,
       trustedPcPubB64: _trustedPcPubB64,
       hasPairToken: _pairTokenB64 != null && _pairTokenB64!.isNotEmpty,
+      savedPcs: savedPcs,
     );
     _log('Identity initialized in encrypted store');
   }
@@ -157,6 +171,16 @@ class NetworkService extends Notifier<NetworkState> {
   void setConnectionPreferences({bool? autoConnect, bool? autoReconnect}) {
     if (autoConnect != null) _autoConnectEnabled = autoConnect;
     if (autoReconnect != null) _autoReconnectEnabled = autoReconnect;
+  }
+
+  void setDeveloperMode(bool enabled) {
+    _developerMode = enabled;
+    _log('Verbose developer logging ${enabled ? 'enabled' : 'disabled'}');
+  }
+
+  void setDeviceName(String name) {
+    final trimmed = name.trim();
+    _deviceNameOverride = trimmed.isEmpty ? null : trimmed;
   }
 
   Future<void> savePairingPin(String pin) async {
@@ -200,7 +224,7 @@ class NetworkService extends Notifier<NetworkState> {
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Discovery
+  // Discovery & Pairing Flows
   // ───────────────────────────────────────────────────────────────────────────
 
   Future<void> startDiscovery() async {
@@ -212,57 +236,21 @@ class NetworkService extends Notifier<NetworkState> {
     _log('Starting LAN UDP discovery…');
     state = state.copyWith(isDiscovering: true, clearStatusMessage: true);
 
-    try {
-      _udpSocket?.close();
-      _udpSocket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, _discoveryPort);
-      _udpSocket!.broadcastEnabled = true;
-
-      _udpSocket!.listen((event) {
-        if (event != RawSocketEvent.read) return;
-        final dg = _udpSocket?.receive();
-        if (dg == null) return;
-
-        final msg = utf8.decode(dg.data, allowMalformed: true);
-        if (msg.startsWith('PROPC_ACK:') || msg.startsWith('PROPC_HERE:')) {
-          final parts = msg.split(':');
-          if (parts.length >= 3) {
-            final host = parts[1];
-            final port = int.tryParse(parts[2]);
-            if (port != null && !state.isConnected && !_isConnecting && !_authFailed) {
-              _log('Discovered PC "$host" at ${dg.address.address}:$port');
-              unawaited(_connectTcp(dg.address.address, port, host));
-            }
-          }
+    await _discovery.start(
+      onHostDiscovered: (ip, port, host) {
+        if (!state.isConnected && !_isConnecting && !_authFailed) {
+          _log('Discovered PC "$host" at $ip:$port');
+          unawaited(_connectTcp(ip, port, host));
         }
-      });
-
-      _discoveryTimer?.cancel();
-      _discoveryTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-        if (state.isConnected || _authFailed) {
-          _discoveryTimer?.cancel();
-          return;
-        }
-        _sendPing();
-      });
-
-      _sendPing();
-    } catch (e) {
-      _log('Discovery error: $e');
-      state = state.copyWith(isDiscovering: false);
-    }
-  }
-
-  void _sendPing() {
-    try {
-      final data = utf8.encode('PROPC_DISCOVER');
-      _udpSocket?.send(data, InternetAddress('255.255.255.255'), _discoveryPort);
-    } catch (_) {}
+      },
+      onError: (e) {
+        _log('Discovery error: $e');
+        state = state.copyWith(isDiscovering: false);
+      },
+    );
   }
 
   Future<bool> connectToIp(String ip, {int port = 45556, String? pin}) async {
-    if (pin != null && pin.isNotEmpty) {
-      await savePairingPin(pin);
-    }
     await disconnect();
     _manualDisconnect = false;
     _authFailed = false;
@@ -294,11 +282,19 @@ class NetworkService extends Notifier<NetworkState> {
     );
     _authCompleter = null;
     if (!authed) {
-      _closeActiveSocket();
+      _transport.closeSocketOnlySync();
       state = state.copyWith(
         isDiscovering: false,
         statusMessage: state.statusMessage ?? 'Authentication timed out',
       );
+    } else if (pin != null && pin.isNotEmpty) {
+      // Ephemeral PIN cleared automatically once pairTokenB64 is issued in READY2
+      if (_pairTokenB64 == null || _pairTokenB64!.isEmpty) {
+        _pairingPin = pin;
+        final store = ref.read(credentialStoreProvider);
+        final current = await store.readCredentials();
+        await store.writeCredentials(current.copyWith(pairingPin: pin));
+      }
     }
     return authed;
   }
@@ -312,9 +308,6 @@ class NetworkService extends Notifier<NetworkState> {
         return false;
       }
 
-      if (parsed.pin.isNotEmpty) {
-        await savePairingPin(parsed.pin);
-      }
       await disconnect();
       _manualDisconnect = false;
       _authFailed = false;
@@ -342,8 +335,10 @@ class NetworkService extends Notifier<NetworkState> {
           onTimeout: () => false,
         );
         _authCompleter = null;
-        if (authed) return true;
-        _closeActiveSocket();
+        if (authed) {
+          return true;
+        }
+        _transport.closeSocketOnlySync();
       }
       state = state.copyWith(
         isDiscovering: false,
@@ -360,10 +355,6 @@ class NetworkService extends Notifier<NetworkState> {
     }
   }
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // TCP connection (Epoch-guarded)
-  // ───────────────────────────────────────────────────────────────────────────
-
   Future<bool> _connectTcp(
     String ip,
     int port,
@@ -376,38 +367,44 @@ class NetworkService extends Notifier<NetworkState> {
     if (state.isConnected || _isConnecting) return state.isConnected;
     _isConnecting = true;
     final epoch = ++_connectionEpoch;
+    _supportsBin3 = false;
+
     try {
       if (_deviceId == null || _pubKeyB64 == null) {
         await _initIdentityAndPrefs();
       }
 
-      _handshakeComplete = false;
-      _pendingPinOverride = overridePin;
-      _pendingQrSecretOverride = overrideQrSecret;
-      _pendingExpectedPcPubB64 = expectedPcPub;
-      _pendingAllowNewPc = allowNewPc ||
+      final effectiveAllowNew = allowNewPc ||
           (overridePin != null && overridePin.isNotEmpty) ||
           (overrideQrSecret != null && overrideQrSecret.isNotEmpty);
-      _pendingPcIdPubB64 = null;
-      _pendingTranscript = null;
-      _pendingAuthSecret = null;
-      _crypto.resetSession();
-      _lineDecoder.maxLineBytes = ProtocolV2Codec.maxPreAuthLineBytes;
-      _lineDecoder.reset();
 
-      _closeActiveSocket();
-      final socket = await Socket.connect(ip, port, timeout: const Duration(seconds: 4));
+      _handshake = PairingHandshakeCoordinator(
+        crypto: _transport.crypto,
+        deviceId: _deviceId!,
+        deviceName: resolveDeviceDisplayName(
+          overrideName: _deviceNameOverride,
+          rawHostname: PhoneFileRepository.resolveDefaultDeviceHostname(),
+          isAndroid: false,
+          isIOS: false,
+        ),
+        mobileIdPubB64: _pubKeyB64!,
+        expectedPcPubB64: expectedPcPub,
+        trustedPcPubB64: _trustedPcPubB64,
+        allowNewPc: effectiveAllowNew,
+        qrSecretOverride: overrideQrSecret,
+        pinOverride: overridePin,
+        storedPairTokenB64: _pairTokenB64,
+        storedPin: _pairingPin,
+      );
+
+      await _transport.connect(ip, port);
       if (epoch != _connectionEpoch || _manualDisconnect) {
-        socket.destroy();
+        _transport.closeSocketOnlySync();
         return false;
       }
 
-      socket.encoding = utf8;
-      try {
-        socket.setOption(SocketOption.tcpNoDelay, true);
-      } catch (_) {}
-      _tcpSocket = socket;
       _lastRxAt = ref.read(clockProvider).now();
+      _pingsSinceLastRx = 0;
 
       state = state.copyWith(
         isDiscovering: true,
@@ -415,16 +412,6 @@ class NetworkService extends Notifier<NetworkState> {
         connectedHost: host,
       );
       _log('TCP connected to $host ($ip:$port) — awaiting WELCOME2…');
-
-      socket.listen(
-        (data) {
-          if (epoch != _connectionEpoch) return;
-          _onData(data, epoch);
-        },
-        onError: (_) => _handleDisconnect(epoch),
-        onDone: () => _handleDisconnect(epoch),
-        cancelOnError: true,
-      );
       return true;
     } catch (e) {
       _log('TCP connect to $ip:$port failed: $e');
@@ -437,250 +424,111 @@ class NetworkService extends Notifier<NetworkState> {
     }
   }
 
-  void _closeActiveSocket() {
-    try {
-      _tcpSocket?.destroy();
-    } catch (_) {}
-    _tcpSocket = null;
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Incoming data from PC
-  // ───────────────────────────────────────────────────────────────────────────
-
-  void _onData(List<int> data, int epoch) {
-    _lastRxAt = ref.read(clockProvider).now();
-    try {
-      final lines = _lineDecoder.addBytes(data);
-      for (final line in lines) {
-        unawaited(_handleServerLine(line, epoch));
-      }
-    } catch (e) {
-      _log('Frame violation: $e');
-      _handleDisconnect(epoch);
-    }
-  }
-
   Future<void> _handleServerLine(String line, int epoch) async {
     if (epoch != _connectionEpoch) return;
 
-    if (line.startsWith('WELCOME2:') && !_handshakeComplete) {
-      final challenge = ProtocolV2Codec.parseWelcome2(line);
-      if (challenge == null) {
-        _failAuth('Malformed server challenge', epoch);
-        return;
-      }
+    if (!_transport.handshakeComplete && _handshake != null) {
+      final step = await _handshake!.handlePreAuthOrReadyLine(
+        line,
+        sendEncrypted: _transport.sendEncryptedLine,
+      );
+      if (step.handled) {
+        if (step.outboundRawLine != null) {
+          _transport.writeRaw(step.outboundRawLine!);
+          return;
+        }
+        if (step.clearStoredPairToken) {
+          final store = ref.read(credentialStoreProvider);
+          final current = await store.readCredentials();
+          await store.writeCredentials(current.copyWith(clearPairToken: true));
+          _pairTokenB64 = null;
+          state = state.copyWith(hasPairToken: false);
+        }
+        if (step.rateLimitSeconds != null) {
+          final sec = step.rateLimitSeconds!;
+          state = state.copyWith(statusMessage: step.errorMessage);
+          _completeAuth(false);
+          _transport.closeSocketOnlySync();
+          if (_autoReconnectEnabled && !_manualDisconnect && !_connectingFromQr) {
+            _reconnectTimer?.cancel();
+            _reconnectTimer = Timer(Duration(seconds: sec), () {
+              if (!_manualDisconnect && !state.isConnected && !_authFailed) {
+                unawaited(startDiscovery());
+              }
+            });
+          }
+          return;
+        }
+        if (step.errorMessage != null) {
+          _failAuth(step.errorMessage!, epoch);
+          return;
+        }
+        if (step.authenticated) {
+          final store = ref.read(credentialStoreProvider);
+          var creds = await store.readCredentials();
+          if (step.verifiedPcIdentityPubB64 != null) {
+            _trustedPcPubB64 = step.verifiedPcIdentityPubB64;
+            creds = creds.copyWith(trustedPcPubB64: _trustedPcPubB64);
+          }
+          if (step.newPairTokenB64 != null) {
+            _pairTokenB64 = step.newPairTokenB64;
+            _pairingPin = null;
+            creds = creds.copyWith(pairTokenB64: _pairTokenB64, clearPin: true);
+          }
+          await store.writeCredentials(creds);
 
-      if (_pendingExpectedPcPubB64 != null &&
-          _pendingExpectedPcPubB64!.isNotEmpty &&
-          _pendingExpectedPcPubB64 != challenge.pcIdentityPubB64) {
-        _failAuth('PC key does not match scanned QR code', epoch);
-        return;
-      }
-      if (!_pendingAllowNewPc &&
-          _trustedPcPubB64 != null &&
-          _trustedPcPubB64!.isNotEmpty &&
-          _trustedPcPubB64 != challenge.pcIdentityPubB64) {
-        _failAuth('PC identity changed — scan QR to re-pair', epoch);
-        return;
-      }
+          final prefs = ref.read(sharedPreferencesProvider);
+          final ip = state.connectedIp ?? '';
+          final host = state.connectedHost ?? '';
+          _lastHost = ip;
+          await prefs.setString(_lastHostPrefKey, ip);
+          await prefs.setInt(_lastPortPrefKey, _lastPort);
 
-      late final List<int> authSecret;
-      late final AuthMode authMode;
+          final updatedPcs = _upsertSavedPc(
+            pcIdPubB64: _trustedPcPubB64 ?? '',
+            name: host.isNotEmpty ? host : ip,
+            hosts: [if (ip.isNotEmpty) ip],
+            port: _lastPort,
+            macAddress: step.pcMacAddress,
+          );
+          if (updatedPcs != null) {
+            await prefs.setString(_savedPcsPrefKey, SavedPcProfile.encodeList(updatedPcs));
+          }
 
-      if (_pendingQrSecretOverride != null && _pendingQrSecretOverride!.isNotEmpty) {
-        authSecret = utf8.encode(_pendingQrSecretOverride!);
-        authMode = AuthMode.qrSecret;
-      } else if (_pendingPinOverride != null && _pendingPinOverride!.isNotEmpty) {
-        authSecret = utf8.encode(_pendingPinOverride!);
-        authMode = AuthMode.pin;
-      } else if (_pairTokenB64 != null &&
-          _pairTokenB64!.isNotEmpty &&
-          (_trustedPcPubB64 == null || _trustedPcPubB64 == challenge.pcIdentityPubB64)) {
-        authSecret = base64Decode(_pairTokenB64!);
-        authMode = AuthMode.pairToken;
-      } else if (_pairingPin != null && _pairingPin!.isNotEmpty) {
-        authSecret = utf8.encode(_pairingPin!);
-        authMode = AuthMode.pin;
-      } else {
-        _failAuth('Enter PIN or scan QR to pair', epoch);
-        return;
-      }
-
-      try {
-        final pcEphPub = base64Decode(challenge.pcEphemeralPubB64);
-        final serverNonce = base64Decode(challenge.serverNonceB64);
-        final mobileEphPub = await _crypto.generateEphemeralKeyPair();
-        final mobileEphPubB64 = base64Encode(mobileEphPub);
-
-        final rnd = Random.secure();
-        final clientNonce = List<int>.generate(16, (_) => rnd.nextInt(256));
-        final clientNonceB64 = base64Encode(clientNonce);
-        final salt = <int>[...serverNonce, ...clientNonce];
-
-        await _crypto.deriveSessionKeys(pcEphPub, salt, isServer: false);
-
-        final transcript = ProtocolV2Codec.buildAuthTranscript(
-          deviceId: _deviceId!,
-          mobileIdPubB64: _pubKeyB64!,
-          pcIdPubB64: challenge.pcIdentityPubB64,
-          pcEphPubB64: challenge.pcEphemeralPubB64,
-          mobileEphPubB64: mobileEphPubB64,
-          serverNonceB64: challenge.serverNonceB64,
-          clientNonceB64: clientNonceB64,
-        );
-        final clientProof = await _crypto.computeProof('C2S', transcript, authSecret);
-
-        _pendingPcIdPubB64 = challenge.pcIdentityPubB64;
-        _pendingTranscript = transcript;
-        _pendingAuthSecret = authSecret;
-
-        if (epoch != _connectionEpoch) return;
-        _tcpSocket?.write(
-          ProtocolV2Codec.formatAuth2(
-            deviceId: _deviceId!,
-            deviceName: Platform.localHostname,
-            mobileIdPubB64: _pubKeyB64!,
-            mobileEphPubB64: mobileEphPubB64,
-            clientNonceB64: clientNonceB64,
-            authMode: authMode,
-            proofB64: base64Encode(clientProof),
-          ),
-        );
-      } catch (e) {
-        _failAuth('Handshake crypto error: $e', epoch);
-      }
-      return;
-    }
-
-    if (line.startsWith('RATE_LIMIT:')) {
-      final sec = int.tryParse(line.substring(11).trim()) ?? 15;
-      _log('Rate-limited by PC for ${sec}s');
-      if (epoch == _connectionEpoch) {
-        state = state.copyWith(statusMessage: 'Too many attempts — wait ${sec}s');
-        _completeAuth(false);
-        _closeActiveSocket();
-        if (_autoReconnectEnabled && !_manualDisconnect && !_connectingFromQr) {
+          _transport.markHandshakeComplete();
+          _handshake = null;
+          _reconnectAttempts = 0;
+          _authFailed = false;
+          _discovery.stop();
           _reconnectTimer?.cancel();
-          _reconnectTimer = Timer(Duration(seconds: sec), () {
-            if (!_manualDisconnect && !state.isConnected && !_authFailed) {
-              unawaited(startDiscovery());
+
+          state = state.copyWith(
+            isConnected: true,
+            isDiscovering: false,
+            connectedIp: ip,
+            connectedHost: host,
+            trustedPcPubB64: _trustedPcPubB64,
+            hasPairToken: _pairTokenB64 != null && _pairTokenB64!.isNotEmpty,
+            sasCode: step.sasCode,
+            pcMacAddress: step.pcMacAddress,
+            savedPcs: updatedPcs ?? state.savedPcs,
+            clearStatusMessage: true,
+          );
+          _completeAuth(true);
+          _startHeartbeat(epoch);
+          _log('READY3 — Encrypted bridge active with $host ($ip)');
+          unawaited(sendQuery('CAPS:BIN3').then((rsp) {
+            if (epoch == _connectionEpoch && rsp == 'BIN3') {
+              _supportsBin3 = true;
+              _log('Negotiated BIN3 binary framing support.');
             }
-          });
+          }));
+          return;
         }
       }
-      return;
     }
 
-    if (line == 'AUTH_DENIED') {
-      _failAuth('Pairing request declined on PC', epoch);
-      return;
-    }
-
-    if (line == 'AUTH_FAIL') {
-      final store = ref.read(credentialStoreProvider);
-      final current = await store.readCredentials();
-      await store.writeCredentials(current.copyWith(clearPairToken: true));
-      _pairTokenB64 = null;
-      state = state.copyWith(hasPairToken: false);
-      _failAuth('Authentication failed — enter new PIN or scan QR', epoch);
-      return;
-    }
-
-    if (!line.startsWith('ENC2:')) {
-      _log('Ignored non-encrypted frame');
-      return;
-    }
-
-    try {
-      final secondColon = line.indexOf(':', 5);
-      if (secondColon <= 5) return;
-      final seq = int.tryParse(line.substring(5, secondColon));
-      if (seq == null || !_crypto.validateRxSeq(seq)) {
-        _log('Replay/out-of-order seq dropped.');
-        return;
-      }
-      final encrypted = base64Decode(line.substring(secondColon + 1));
-      final plainBytes = await _crypto.decryptPacket(seq, encrypted);
-      line = utf8.decode(plainBytes);
-    } catch (e) {
-      _log('Decrypt error: $e');
-      _handleDisconnect(epoch);
-      return;
-    }
-
-    if (epoch != _connectionEpoch) return;
-    state = state.copyWith(rxPacketCount: state.rxPacketCount + 1);
-
-    if (line.startsWith('READY2:') && !_handshakeComplete) {
-      final parts = line.substring(7).split(':');
-      if (parts.isEmpty || _pendingTranscript == null || _pendingAuthSecret == null) {
-        _failAuth('Invalid server confirmation', epoch);
-        return;
-      }
-
-      final serverProof = base64Decode(parts[0]);
-      final ok = await _crypto.verifyProof(
-        'S2C',
-        _pendingTranscript!,
-        _pendingAuthSecret!,
-        serverProof,
-      );
-      if (!ok) {
-        _failAuth('Server key confirmation failed', epoch);
-        return;
-      }
-
-      final newToken = parts.length > 1 ? parts[1].trim() : '';
-      final store = ref.read(credentialStoreProvider);
-      var creds = await store.readCredentials();
-      if (_pendingPcIdPubB64 != null) {
-        _trustedPcPubB64 = _pendingPcIdPubB64;
-        creds = creds.copyWith(trustedPcPubB64: _trustedPcPubB64);
-      }
-      if (newToken.isNotEmpty) {
-        _pairTokenB64 = newToken;
-        creds = creds.copyWith(pairTokenB64: newToken);
-      }
-      await store.writeCredentials(creds);
-
-      final prefs = ref.read(sharedPreferencesProvider);
-      final ip = state.connectedIp ?? '';
-      final host = state.connectedHost ?? '';
-      _lastHost = ip;
-      await prefs.setString(_lastHostPrefKey, ip);
-      await prefs.setInt(_lastPortPrefKey, _lastPort);
-
-      _pendingPinOverride = null;
-      _pendingQrSecretOverride = null;
-      _pendingAuthSecret = null;
-      _handshakeComplete = true;
-      _lineDecoder.maxLineBytes = ProtocolV2Codec.maxPostAuthLineBytes;
-      _reconnectAttempts = 0;
-      _authFailed = false;
-
-      _discoveryTimer?.cancel();
-      _discoveryTimer = null;
-      _udpSocket?.close();
-      _udpSocket = null;
-      _reconnectTimer?.cancel();
-
-      state = state.copyWith(
-        isConnected: true,
-        isDiscovering: false,
-        connectedIp: ip,
-        connectedHost: host,
-        trustedPcPubB64: _trustedPcPubB64,
-        hasPairToken: _pairTokenB64 != null && _pairTokenB64!.isNotEmpty,
-        clearStatusMessage: true,
-      );
-      _completeAuth(true);
-      _startHeartbeat(epoch);
-      _log('READY2 — Encrypted bridge v2 active with $host ($ip)');
-      return;
-    }
-
-    if (!_handshakeComplete) return;
+    if (!_transport.handshakeComplete) return;
 
     if (line == 'PONG') {
       if (_lastPingSentAt != null) {
@@ -737,49 +585,12 @@ class NetworkService extends Notifier<NetworkState> {
 
     if (line.startsWith('RSP:')) {
       final rest = line.substring(4);
-      final firstColon = rest.indexOf(':');
-      if (firstColon > 0) {
-        final maybeReqId = int.tryParse(rest.substring(0, firstColon));
-        if (maybeReqId != null && _pendingQueries.containsKey(maybeReqId)) {
-          final completer = _pendingQueries.remove(maybeReqId)!;
-          final payload = rest.substring(firstColon + 1);
-          if (!completer.isCompleted) {
-            if (payload.startsWith('FILE_LIST:')) {
-              completer.complete(payload.substring(10));
-            } else if (payload.startsWith('FILE_INBOX:')) {
-              completer.complete(payload.substring(11));
-            } else if (payload.startsWith('FILE_QUICK:')) {
-              completer.complete(payload.substring(11));
-            } else if (payload.startsWith('FILE_HASH:')) {
-              completer.complete(payload.substring(10));
-            } else if (payload.startsWith('FILE_PARTSIZE:')) {
-              completer.complete(payload.substring(14));
-            } else if (payload.startsWith('FILE_INFO:')) {
-              completer.complete(payload.substring(10));
-            } else if (payload.startsWith('FILE_DATA:')) {
-              completer.complete(payload.substring(10));
-            } else if (payload.startsWith('FILE_CHUNK:')) {
-              completer.complete(payload.substring(11));
-            } else if (payload.startsWith('CLIPBOARD:')) {
-              completer.complete(payload.substring(10));
-            } else if (payload.startsWith('SYSINFO:')) {
-              completer.complete(payload.substring(8));
-            } else if (payload.startsWith('SCREENSHOT:')) {
-              completer.complete(payload.substring(11));
-            } else if (payload.startsWith('APPS:')) {
-              completer.complete(payload.substring(5));
-            } else {
-              completer.complete(payload);
-            }
-          }
-          return;
-        }
-      }
-
       if (rest == 'BLOCKED:SAFE_MODE') {
         state = state.copyWith(statusMessage: 'Action blocked by PC Safe Mode');
       } else if (rest.startsWith('BLOCKED:')) {
         state = state.copyWith(statusMessage: 'Action blocked by PC policy');
+      } else if (rest.startsWith('ERROR:')) {
+        state = state.copyWith(statusMessage: 'PC error: ${rest.substring(6)}');
       }
     }
   }
@@ -799,84 +610,102 @@ class NetworkService extends Notifier<NetworkState> {
     }
   }
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // Send commands & correlated queries
-  // ───────────────────────────────────────────────────────────────────────────
-
-  void sendCommand(String actionName, int key) => _send('CMD:$actionName|$key');
-
-  void sendRaw(String raw) => _send(raw);
+  void sendRaw(String raw) {
+    if (!state.isConnected || !_transport.handshakeComplete) return;
+    if (_developerMode && raw != 'PING') {
+      final header = raw.length > 48 ? '${raw.substring(0, 48)}…' : raw;
+      _log('[DEV] TX $header');
+    }
+    unawaited(_transport.sendEncryptedLine(raw));
+  }
 
   Future<String?> sendQuery(String query, {Duration timeout = const Duration(seconds: 8)}) async {
-    if (!state.isConnected || _tcpSocket == null || !_handshakeComplete) return null;
-    final reqId = ++_nextReqId;
-    final completer = Completer<String?>();
-    _pendingQueries[reqId] = completer;
-    _send('REQ:$reqId:$query');
-    try {
-      return await completer.future.timeout(timeout, onTimeout: () => null);
-    } catch (_) {
-      return null;
-    } finally {
-      _pendingQueries.remove(reqId);
+    if (!state.isConnected || !_transport.handshakeComplete) return null;
+    if (_developerMode) {
+      final qHeader = query.length > 48 ? '${query.substring(0, 48)}…' : query;
+      _log('[DEV] TX REQ $qHeader');
     }
+    return _transport.sendTextQuery(query, timeout: timeout);
+  }
+
+  Future<RemoteResult<String>> sendTypedQuery(
+    String query, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (!state.isConnected || !_transport.handshakeComplete) {
+      return const RemoteFailureResult<String>(DisconnectedFailure());
+    }
+    return _transport.sendTypedTextQuery(query, timeout: timeout);
+  }
+
+  Future<RemoteResult<void>> sendBinaryPutChunk({
+    required String path,
+    required int offset,
+    required bool isFinal,
+    required Uint8List data,
+  }) =>
+      _transport.sendBinaryPutChunk(
+        path: path,
+        offset: offset,
+        isFinal: isFinal,
+        data: data,
+      );
+
+  static bool shouldTriggerDeadPeerWatchdog({
+    required Duration elapsedSinceRx,
+    required int pingsSinceLastRx,
+  }) {
+    return elapsedSinceRx > const Duration(seconds: 12) && pingsSinceLastRx >= 2;
+  }
+
+  static String resolveDeviceDisplayName({
+    String? overrideName,
+    required String rawHostname,
+    required bool isAndroid,
+    required bool isIOS,
+  }) {
+    final trimmedOverride = overrideName?.trim() ?? '';
+    if (trimmedOverride.isNotEmpty) return trimmedOverride;
+    final trimmedHost = rawHostname.trim();
+    final lower = trimmedHost.toLowerCase();
+    if (trimmedHost.isEmpty || lower == 'localhost' || trimmedHost == '127.0.0.1' || trimmedHost == '::1') {
+      if (isAndroid) return 'Android Device';
+      if (isIOS) return 'iPhone';
+      return 'Mobile Device';
+    }
+    return trimmedHost;
   }
 
   void _startHeartbeat(int epoch) {
     _heartbeatTimer?.cancel();
     final clock = ref.read(clockProvider);
     _lastRxAt = clock.now();
+    _pingsSinceLastRx = 0;
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (epoch != _connectionEpoch || !state.isConnected) return;
       final now = clock.now();
       final lastRx = _lastRxAt;
-      if (lastRx != null && now.difference(lastRx) > const Duration(seconds: 12)) {
-        _log('Dead-peer watchdog triggered (12s silent) — reconnecting…');
+      final elapsed = lastRx != null ? now.difference(lastRx) : Duration.zero;
+      if (shouldTriggerDeadPeerWatchdog(
+        elapsedSinceRx: elapsed,
+        pingsSinceLastRx: _pingsSinceLastRx,
+      )) {
+        _log('Dead-peer watchdog triggered (12s silent, $_pingsSinceLastRx missed pings) — reconnecting…');
         _handleDisconnect(epoch);
         return;
       }
+      _pingsSinceLastRx++;
       _lastPingSentAt = now;
-      _send('PING');
+      unawaited(_transport.sendEncryptedLine('PING'));
     });
   }
-
-  void _send(String payload) {
-    if (!state.isConnected || _tcpSocket == null || !_crypto.isReady) return;
-    final epoch = _connectionEpoch;
-    _txChain = _txChain.then((_) => _sendEncrypted(payload, epoch));
-  }
-
-  Future<void> _sendEncrypted(String payload, int epoch) async {
-    if (epoch != _connectionEpoch || !state.isConnected || _tcpSocket == null || !_crypto.isReady) {
-      return;
-    }
-    try {
-      final seq = _crypto.nextTxSeq();
-      final encrypted = await _crypto.encryptPacket(seq, utf8.encode(payload));
-      if (epoch != _connectionEpoch) return;
-      _tcpSocket?.write('ENC2:$seq:${base64Encode(encrypted)}\n');
-      state = state.copyWith(txPacketCount: state.txPacketCount + 1);
-    } catch (e) {
-      _log('Encrypted send error: $e');
-      _handleDisconnect(epoch);
-    }
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Disconnect & Backoff Reconnect
-  // ───────────────────────────────────────────────────────────────────────────
 
   void _handleDisconnect(int epoch) {
     if (epoch != _connectionEpoch) return;
     _heartbeatTimer?.cancel();
-    _closeActiveSocket();
-    _handshakeComplete = false;
+    _transport.closeSocketOnlySync();
+    _supportsBin3 = false;
     _completeAuth(false);
-
-    for (final c in _pendingQueries.values) {
-      if (!c.isCompleted) c.complete(null);
-    }
-    _pendingQueries.clear();
 
     state = state.copyWith(
       isConnected: false,
@@ -911,29 +740,14 @@ class NetworkService extends Notifier<NetworkState> {
 
   Future<void> disconnect() async {
     _manualDisconnect = true;
-    final prevEpoch = _connectionEpoch;
-    if (state.isConnected && _tcpSocket != null && _crypto.isReady) {
-      try {
-        await _sendEncrypted('BYE', prevEpoch);
-        await _tcpSocket?.flush();
-      } catch (_) {}
-    }
     _connectionEpoch++;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _heartbeatTimer?.cancel();
-    _discoveryTimer?.cancel();
-    _discoveryTimer = null;
-    _udpSocket?.close();
-    _udpSocket = null;
-    _closeActiveSocket();
-    _handshakeComplete = false;
+    _discovery.stop();
+    _supportsBin3 = false;
+    await _transport.dispose();
     _completeAuth(false);
-
-    for (final c in _pendingQueries.values) {
-      if (!c.isCompleted) c.complete(null);
-    }
-    _pendingQueries.clear();
 
     state = state.copyWith(
       isConnected: false,
@@ -944,6 +758,62 @@ class NetworkService extends Notifier<NetworkState> {
       clearTelemetry: true,
     );
     _log('Disconnected.');
+  }
+
+  List<SavedPcProfile>? _upsertSavedPc({
+    required String pcIdPubB64,
+    required String name,
+    required List<String> hosts,
+    required int port,
+    String? macAddress,
+  }) {
+    if (pcIdPubB64.isEmpty || hosts.isEmpty) return null;
+    final nowMs = ref.read(clockProvider).now().millisecondsSinceEpoch;
+    final existing = state.savedPcs.where((p) => p.pcIdPubB64 == pcIdPubB64).firstOrNull;
+    final mergedHosts = <String>{
+      ...hosts.where((h) => h.trim().isNotEmpty),
+      ...?existing?.hosts,
+    }.take(4).toList(growable: false);
+    final updated = SavedPcProfile(
+      pcIdPubB64: pcIdPubB64,
+      name: (name.isNotEmpty && name != hosts.first) ? name : (existing?.name ?? name),
+      hosts: mergedHosts,
+      port: port,
+      macAddress: (macAddress != null && macAddress.isNotEmpty) ? macAddress : existing?.macAddress,
+      lastSeenMs: nowMs,
+    );
+    final rest = state.savedPcs.where((p) => p.pcIdPubB64 != pcIdPubB64).take(4);
+    return [updated, ...rest];
+  }
+
+  Future<bool> switchSavedPc(String pcIdPubB64) async {
+    final target = state.savedPcs.where((p) => p.pcIdPubB64 == pcIdPubB64).firstOrNull;
+    if (target == null || target.hosts.isEmpty) return false;
+    await disconnect();
+    _manualDisconnect = false;
+    _authFailed = false;
+    _lastPort = target.port;
+    for (final host in target.hosts) {
+      final ok = await connectToIp(host, port: target.port);
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  Future<bool> wakeSavedPc(String pcIdPubB64) async {
+    final target = state.savedPcs.where((p) => p.pcIdPubB64 == pcIdPubB64).firstOrNull;
+    final mac = target?.macAddress;
+    if (target == null || mac == null || mac.isEmpty) {
+      state = state.copyWith(statusMessage: 'No MAC address saved for Wake-on-LAN');
+      return false;
+    }
+    final sent = await WolService.sendMagicPacket(mac, extraTargets: target.hosts);
+    state = state.copyWith(
+      statusMessage: sent
+          ? 'Sent Wake-on-LAN magic packet to ${target.name} ($mac)'
+          : 'Failed to send Wake-on-LAN packet',
+    );
+    return sent;
   }
 
   void _log(String msg) {

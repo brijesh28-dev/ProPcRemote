@@ -1,15 +1,16 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/screenshot_dialog.dart';
 import '../../settings/settings_viewmodel.dart';
 
 class QuickActionsSection extends ConsumerWidget {
   const QuickActionsSection({super.key});
 
-  void _dispatch(BuildContext context, WidgetRef ref, String pcCmd, String feedback) {
+  Future<void> _dispatch(BuildContext context, WidgetRef ref, String pcCmd, String feedback) async {
     final isConnected = ref.read(networkServiceProvider).isConnected;
     if (!isConnected) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -17,65 +18,18 @@ class QuickActionsSection extends ConsumerWidget {
       );
       return;
     }
-    ref.read(networkServiceProvider.notifier).sendRaw('CMD:$pcCmd');
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(feedback)));
-  }
-
-  Future<void> _captureAndPreview(BuildContext context, WidgetRef ref) async {
-    final net = ref.read(networkServiceProvider.notifier);
-    if (!ref.read(networkServiceProvider).isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Connect to PC before capturing screenshot')),
-      );
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Capturing PC screen…')),
-    );
-    final b64 = await net.sendQuery('GET:SCREENSHOT', timeout: const Duration(seconds: 10));
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:$pcCmd');
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    if (b64 == null || b64.isEmpty || b64.startsWith('ERROR:')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to capture screenshot')),
-      );
-      return;
-    }
-    final bytes = base64Decode(b64);
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) {
-        final p = ctx.palette;
-        return Dialog(
-          backgroundColor: p.surface,
-          insetPadding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('PC Screen Capture', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.bold)),
-                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
-                  ],
-                ),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 420),
-                child: InteractiveViewer(
-                  minScale: 0.8,
-                  maxScale: 4.0,
-                  child: Image.memory(bytes, fit: BoxFit.contain),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-          ),
-        );
-      },
-    );
+    final msg = switch (rsp) {
+      'OK' => feedback,
+      'BLOCKED:SAFE_MODE' => 'Action blocked by PC Safe Mode',
+      'BLOCKED:POWER_DISABLED' => 'Power controls disabled on PC',
+      null => 'No response from PC',
+      _ => rsp.startsWith('BLOCKED:') || rsp.startsWith('ERROR:')
+          ? 'PC rejected command ($rsp)'
+          : feedback,
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _confirmAndDispatch(
@@ -122,14 +76,15 @@ class QuickActionsSection extends ConsumerWidget {
       if (ok != true || !context.mounted) return;
     }
 
-    if (settings.biometricEnabled && (pcCmd == 'Shutdown' || pcCmd == 'Restart')) {
+    if (settings.biometricEnabled &&
+        (pcCmd == 'Shutdown' || pcCmd == 'Restart' || pcCmd == 'Sleep')) {
       final authed = await ref
           .read(biometricAuthProvider)
           .authenticate(reason: 'Confirm PC $actionText');
       if (!authed || !context.mounted) return;
     }
 
-    _dispatch(context, ref, pcCmd, '$actionText command sent');
+    await _dispatch(context, ref, pcCmd, '$actionText command sent');
   }
 
   @override
@@ -182,7 +137,7 @@ class QuickActionsSection extends ConsumerWidget {
                   label: 'Capture',
                   icon: Icons.camera_alt_outlined,
                   enabled: isConnected,
-                  onTap: () => _captureAndPreview(context, ref),
+                  onTap: () => showPcScreenshotDialog(context, ref),
                 ),
               ),
             ],
@@ -222,6 +177,63 @@ class QuickActionsSection extends ConsumerWidget {
                   onTap: () => _confirmAndDispatch(
                     context, ref, 'Power Off PC?', 'This will shut down the PC.', 'Power Off', 'Shutdown',
                   ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _buildActionBtn(
+                  context,
+                  label: 'Push Clipboard',
+                  icon: Icons.content_paste_go_rounded,
+                  enabled: isConnected,
+                  onTap: () async {
+                    if (!isConnected) return;
+                    final clip = await Clipboard.getData('text/plain');
+                    final text = clip?.text ?? '';
+                    if (text.isEmpty) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Phone clipboard is empty')),
+                        );
+                      }
+                      return;
+                    }
+                    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('SET:CLIPBOARD:$text');
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(rsp == 'OK' ? 'Clipboard sent to PC' : 'Clipboard push failed')),
+                      );
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildActionBtn(
+                  context,
+                  label: 'Pull Clipboard',
+                  icon: Icons.content_copy_rounded,
+                  enabled: isConnected,
+                  onTap: () async {
+                    if (!isConnected) return;
+                    final pcClip = await ref.read(networkServiceProvider.notifier).sendQuery('GET:CLIPBOARD');
+                    if (pcClip != null && pcClip.isNotEmpty && !pcClip.startsWith('ERROR:')) {
+                      await Clipboard.setData(ClipboardData(text: pcClip));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Copied PC clipboard to phone')),
+                        );
+                      }
+                    } else if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('PC clipboard is empty')),
+                      );
+                    }
+                  },
                 ),
               ),
             ],

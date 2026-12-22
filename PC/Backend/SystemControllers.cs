@@ -16,9 +16,6 @@ namespace ProPcRemote
 {
     public static class SystemController
     {
-        public static volatile bool RestrictFilesToUserProfile = false;
-        public static volatile string? CustomReceiveInbox = null;
-
         private const int MaxSingleFileBytes = 10 * 1024 * 1024;
         private const long MaxChunkedFileBytes = 512L * 1024 * 1024;
         private const int MaxChunkSliceBytes = 1024 * 1024;
@@ -40,8 +37,57 @@ namespace ProPcRemote
         [DllImport("user32.dll")] private static extern bool LockWorkStation();
         [DllImport("user32.dll")] private static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
         [DllImport("powrprof.dll")] private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out LUID lpLuid);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(IntPtr TokenHandle, bool DisableAllPrivileges, ref TOKEN_PRIVILEGES NewState, int BufferLength, IntPtr PreviousState, IntPtr ReturnLength);
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID { public uint LowPart; public int HighPart; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES
+        {
+            public uint PrivilegeCount;
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        public static bool TryEnableShutdownPrivilege()
+        {
+            IntPtr hToken = IntPtr.Zero;
+            try
+            {
+                if (!OpenProcessToken(GetCurrentProcess(), 0x0020 | 0x0008 /* TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY */, out hToken))
+                    return false;
+                if (!LookupPrivilegeValueW(null, "SeShutdownPrivilege", out var luid))
+                    return false;
+                var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = 0x00000002 /* SE_PRIVILEGE_ENABLED */ };
+                return AdjustTokenPrivileges(hToken, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero) &&
+                       Marshal.GetLastWin32Error() == 0;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (hToken != IntPtr.Zero) CloseHandle(hToken);
+            }
+        }
+        [DllImport("powrprof.dll", SetLastError = true)] private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, ref IntPtr ActivePolicyGuid);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr LocalFree(IntPtr hMem);
+        private static DateTime _lastPowerQueryUtc = DateTime.MinValue;
+        private static string _cachedPowerMode = "Balanced";
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern uint SHEmptyRecycleBin(IntPtr hwnd, string? pszRootPath, uint dwFlags);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
@@ -49,6 +95,17 @@ namespace ProPcRemote
         private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+        private const int SW_SHOW = 5;
+        private const int SW_MINIMIZE = 6;
+        private const int SW_MAXIMIZE = 3;
+        private const int SW_RESTORE = 9;
 
         private static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
         private const uint WM_COMMAND = 0x0111;
@@ -57,14 +114,39 @@ namespace ProPcRemote
         private static readonly IntPtr SC_MONITORPOWER = new IntPtr(0xF170);
 
         // ── Power/Session ────────────────────────────────────────────────────
-        public static void Lock() => LockWorkStation();
-        public static void Sleep() => SetSuspendState(false, true, false);
-        public static void Shutdown() => ExitWindowsEx(0x00000001 | 0x00000010, 0);
-        public static void Restart() => ExitWindowsEx(0x00000002 | 0x00000010, 0);
+        public static bool Lock() => LockWorkStation();
+        public static bool Sleep() => SetSuspendState(false, true, false);
+        public static bool Shutdown()
+        {
+            TryEnableShutdownPrivilege();
+            return ExitWindowsEx(0x00000001 | 0x00000010, 0);
+        }
+        public static bool Restart()
+        {
+            TryEnableShutdownPrivilege();
+            return ExitWindowsEx(0x00000002 | 0x00000010, 0);
+        }
 
         // ── Window management ────────────────────────────────────────────────
-        public static void MinimizeAll() =>
-            PostMessage(HWND_BROADCAST, WM_COMMAND, MIN_ALL, IntPtr.Zero);
+        public static void MinimizeAll()
+        {
+            if (!KeyboardController.MinimizeAll())
+                PostMessage(HWND_BROADCAST, WM_COMMAND, MIN_ALL, IntPtr.Zero);
+        }
+
+        public static bool MinimizeForegroundWindow()
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            return ShowWindow(hwnd, SW_MINIMIZE);
+        }
+
+        public static bool MaximizeForegroundWindow()
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            return ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        }
 
         public static string GetActiveWindowTitle()
         {
@@ -81,7 +163,7 @@ namespace ProPcRemote
 
         // ── Display ──────────────────────────────────────────────────────────
         public static void TurnOffDisplay() =>
-            SendMessage(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, new IntPtr(2));
+            SendMessageTimeout(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, new IntPtr(2), SMTO_ABORTIFHUNG, 1500, out _);
 
         public static void BrightnessUp() => ChangeBrightness(+10);
         public static void BrightnessDown() => ChangeBrightness(-10);
@@ -125,8 +207,56 @@ namespace ProPcRemote
         }
 
         // ── Network toggles ──────────────────────────────────────────────────
+        public static string BuildRadioTogglePowerShellScript(string radioKind)
+        {
+            string normalizedKind = string.Equals(radioKind, "Bluetooth", StringComparison.OrdinalIgnoreCase)
+                ? "Bluetooth"
+                : "WiFi";
+
+            return $@"
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
+Function Await($WinRtTask, $ResultType) {{
+    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+    $netTask = $asTask.Invoke($null, @($WinRtTask))
+    $netTask.Wait(-1) | Out-Null
+    $netTask.Result
+}}
+[void][Windows.Devices.Radios.Radio,Windows.Devices.Radios,ContentType=WindowsRuntime]
+$access = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
+if ($access -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 2 }}
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$target = $radios | Where-Object {{ $_.Kind -eq [Windows.Devices.Radios.RadioKind]::{normalizedKind} }} | Select-Object -First 1
+if (-not $target) {{ exit 3 }}
+$nextState = if ($target.State -eq [Windows.Devices.Radios.RadioState]::On) {{ [Windows.Devices.Radios.RadioState]::Off }} else {{ [Windows.Devices.Radios.RadioState]::On }}
+$res = Await ($target.SetStateAsync($nextState)) ([Windows.Devices.Radios.RadioAccessStatus])
+if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
+";
+        }
+
+        private static bool RunPowerShellEncoded(string script)
+        {
+            try
+            {
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+                using var proc = Process.Start(new ProcessStartInfo("powershell", $"-NoProfile -NonInteractive -EncodedCommand {encoded}")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                if (proc == null) return false;
+                return proc.WaitForExit(10_000) && proc.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
         public static void ToggleWifi()
         {
+            if (RunPowerShellEncoded(BuildRadioTogglePowerShellScript("WiFi")))
+                return;
+
             try
             {
                 var wifi = NetworkInterface.GetAllNetworkInterfaces()
@@ -141,11 +271,53 @@ namespace ProPcRemote
 
         public static void ToggleBluetooth()
         {
-            try
+            RunPowerShellEncoded(BuildRadioTogglePowerShellScript("Bluetooth"));
+        }
+
+        public static bool IsNightLightOnData(byte[]? data) =>
+            data != null &&
+            data.Length >= 25 &&
+            (data[18] == 0x15 || (data.Length >= 43 && data[23] == 0x10 && data[24] == 0x00));
+
+        public static byte[] ToggleNightLightData(byte[] data)
+        {
+            if (data.Length < 25) return (byte[])data.Clone();
+
+            bool isOn = IsNightLightOnData(data);
+            byte[] result;
+
+            if (isOn)
             {
-                RunCmd("powershell", "-NoProfile -Command \"$BT = [System.Runtime.InteropServices.Marshal]::GetTypeForCLSID([guid]'{0850302F-B4B4-4DDD-B5BE-1E2E57DDDBC3}'); if ($BT) { $bt = [System.Activator]::CreateInstance($BT); $bt.SwitchRadioState() }\"");
+                if (data.Length >= 27 && data[23] == 0x10 && data[24] == 0x00)
+                {
+                    result = new byte[data.Length - 2];
+                    Array.Copy(data, 0, result, 0, 23);
+                    Array.Copy(data, 25, result, 23, data.Length - 25);
+                }
+                else
+                {
+                    result = (byte[])data.Clone();
+                }
+                result[18] = 0x13;
             }
-            catch { }
+            else
+            {
+                result = new byte[data.Length + 2];
+                Array.Copy(data, 0, result, 0, 23);
+                result[18] = 0x15;
+                result[23] = 0x10;
+                result[24] = 0x00;
+                Array.Copy(data, 23, result, 25, data.Length - 23);
+            }
+
+            // Increment CloudStore timestamp header bytes 10..14 so Windows applies the change immediately.
+            for (int i = 10; i < 15 && i < result.Length; i++)
+            {
+                unchecked { result[i]++; }
+                if (result[i] != 0) break;
+            }
+
+            return result;
         }
 
         public static bool IsNightLightOn()
@@ -155,7 +327,7 @@ namespace ProPcRemote
                 const string key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
                 using var rk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key, writable: false);
                 var data = (byte[]?)rk?.GetValue("Data");
-                return data != null && data.Length >= 25 && data[23] == 0x15;
+                return IsNightLightOnData(data);
             }
             catch { return false; }
         }
@@ -169,34 +341,69 @@ namespace ProPcRemote
                 if (rk == null) return;
                 var data = (byte[]?)rk.GetValue("Data");
                 if (data == null || data.Length < 25) return;
-                bool isOn = data[23] == 0x15;
-                data[23] = isOn ? (byte)0x13 : (byte)0x15;
-                rk.SetValue("Data", data);
+                rk.SetValue("Data", ToggleNightLightData(data), Microsoft.Win32.RegistryValueKind.Binary);
             }
             catch { }
         }
 
+        private static readonly Dictionary<string, string> PowerPlanGuids = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Saver"] = "a1841308-3541-4fab-bc81-f71556f20b4a",
+            ["Power Saver"] = "a1841308-3541-4fab-bc81-f71556f20b4a",
+            ["Best Power Efficiency"] = "a1841308-3541-4fab-bc81-f71556f20b4a",
+            ["Balanced"] = "381b4222-f694-41f0-9685-ff5bb260df2e",
+            ["Performance"] = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+            ["Best Performance"] = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+            ["High Performance"] = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+        };
+
+        public static string? ResolvePowerPlanGuid(string modeName) =>
+            PowerPlanGuids.TryGetValue(modeName?.Trim() ?? "", out var guid) ? guid : null;
+
         public static void SetPowerMode(string modeName)
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            var guid = ResolvePowerPlanGuid(modeName);
+            if (guid != null)
             {
-                ["Best Power Efficiency"] = "a1841308-3541-4fab-bc81-f71556f20b4a",
-                ["Balanced"] = "381b4222-f694-41f0-9685-ff5bb260df2e",
-                ["Best Performance"] = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
-                ["High Performance"] = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
-            };
-            if (map.TryGetValue(modeName, out var guid))
                 RunCmd("powercfg", $"/setactive {guid}");
+                _lastPowerQueryUtc = DateTime.MinValue;
+            }
+        }
+
+        public static string GetActivePowerMode()
+        {
+            if ((DateTime.UtcNow - _lastPowerQueryUtc).TotalSeconds < 4)
+                return _cachedPowerMode;
+            _lastPowerQueryUtc = DateTime.UtcNow;
+            IntPtr pGuid = IntPtr.Zero;
+            try
+            {
+                if (PowerGetActiveScheme(IntPtr.Zero, ref pGuid) == 0 && pGuid != IntPtr.Zero)
+                {
+                    var active = Marshal.PtrToStructure<Guid>(pGuid).ToString("D");
+                    if (string.Equals(active, "a1841308-3541-4fab-bc81-f71556f20b4a", StringComparison.OrdinalIgnoreCase))
+                        return _cachedPowerMode = "Saver";
+                    if (string.Equals(active, "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", StringComparison.OrdinalIgnoreCase))
+                        return _cachedPowerMode = "Performance";
+                    return _cachedPowerMode = "Balanced";
+                }
+            }
+            catch { }
+            finally
+            {
+                if (pGuid != IntPtr.Zero) LocalFree(pGuid);
+            }
+            return _cachedPowerMode;
         }
 
         // ── File Path Guards (Symlink + Secret-Dir + Profile Sandbox) ────────
-        public static bool IsPathSafeForRead(string rawPath, out string fullPath) =>
-            ValidatePath(rawPath, allowDriveRoot: true, isMutation: false, out fullPath);
+        public static bool IsPathSafeForRead(string rawPath, out string fullPath, bool restrictToUserProfile = false) =>
+            ValidatePath(rawPath, allowDriveRoot: true, isMutation: false, restrictToUserProfile, out fullPath);
 
-        public static bool IsPathSafeForMutation(string rawPath, out string fullPath) =>
-            ValidatePath(rawPath, allowDriveRoot: false, isMutation: true, out fullPath);
+        public static bool IsPathSafeForMutation(string rawPath, out string fullPath, bool restrictToUserProfile = false) =>
+            ValidatePath(rawPath, allowDriveRoot: false, isMutation: true, restrictToUserProfile, out fullPath);
 
-        private static bool ValidatePath(string rawPath, bool allowDriveRoot, bool isMutation, out string fullPath)
+        private static bool ValidatePath(string rawPath, bool allowDriveRoot, bool isMutation, bool restrictToUserProfile, out string fullPath)
         {
             fullPath = string.Empty;
             if (string.IsNullOrWhiteSpace(rawPath)) return false;
@@ -230,7 +437,7 @@ namespace ProPcRemote
                 if (IsInsideProtectedAppData(fullPath))
                     return false;
 
-                if (RestrictFilesToUserProfile && !IsUnderDirectory(fullPath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+                if (restrictToUserProfile && !IsUnderDirectory(fullPath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
                     return false;
 
                 if (isMutation && IsUnderAnyProtectedRoot(fullPath))
@@ -246,44 +453,76 @@ namespace ProPcRemote
 
         private static string ResolveDeepestLinkTarget(string fullPath)
         {
-            try
+            string current = Path.GetFullPath(fullPath);
+            for (int depth = 0; depth < 8; depth++)
             {
-                if (File.Exists(fullPath))
+                bool rewritten = false;
+
+                try
                 {
-                    var fi = new FileInfo(fullPath);
-                    var target = fi.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target != null) return Path.GetFullPath(target.FullName);
-                }
-                else if (Directory.Exists(fullPath))
-                {
-                    var di = new DirectoryInfo(fullPath);
-                    var target = di.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target != null) return Path.GetFullPath(target.FullName);
-                }
-                else
-                {
-                    string? cur = Path.GetDirectoryName(fullPath);
-                    string tail = Path.GetFileName(fullPath);
-                    while (!string.IsNullOrEmpty(cur))
+                    if (File.Exists(current))
                     {
-                        if (Directory.Exists(cur))
+                        var fi = new FileInfo(current);
+                        var target = fi.ResolveLinkTarget(returnFinalTarget: true);
+                        if (target != null)
                         {
-                            var di = new DirectoryInfo(cur);
-                            var target = di.ResolveLinkTarget(returnFinalTarget: true);
-                            if (target != null)
-                            {
-                                string remainder = Path.GetRelativePath(cur, fullPath);
-                                return Path.GetFullPath(Path.Combine(target.FullName, remainder));
-                            }
-                            break;
+                            current = Path.GetFullPath(target.FullName);
+                            rewritten = true;
                         }
-                        cur = Path.GetDirectoryName(cur);
-                        _ = tail;
                     }
                 }
+                catch { }
+
+                if (!rewritten)
+                {
+                    string? probe;
+                    try
+                    {
+                        probe = Directory.Exists(current)
+                            ? current
+                            : Path.GetDirectoryName(current);
+                    }
+                    catch
+                    {
+                        probe = null;
+                    }
+
+                    while (!string.IsNullOrEmpty(probe))
+                    {
+                        string? parent = null;
+                        try
+                        {
+                            parent = Path.GetDirectoryName(probe);
+                            if (Directory.Exists(probe))
+                            {
+                                var di = new DirectoryInfo(probe);
+                                var target = di.ResolveLinkTarget(returnFinalTarget: true);
+                                if (target != null)
+                                {
+                                    string targetRoot = Path.GetFullPath(target.FullName);
+                                    if (string.Equals(probe, current, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        current = targetRoot;
+                                    }
+                                    else
+                                    {
+                                        string remainder = Path.GetRelativePath(probe, current);
+                                        current = Path.GetFullPath(Path.Combine(targetRoot, remainder));
+                                    }
+                                    rewritten = true;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                        probe = parent;
+                    }
+                }
+
+                if (!rewritten)
+                    break;
             }
-            catch { }
-            return fullPath;
+            return current;
         }
 
         private static bool IsInsideProtectedAppData(string fullPath)
@@ -326,16 +565,25 @@ namespace ProPcRemote
         }
 
         // ── File Operations ──────────────────────────────────────────────────
-        public static bool OpenFile(string path, bool safeMode = false)
+        public static bool OpenFile(string path, bool safeMode = false, bool restrictToUserProfile = false) =>
+            OpenFileWithReason(path, safeMode, out _, restrictToUserProfile);
+
+        public static bool OpenFileWithReason(string path, bool safeMode, out string errorResponse, bool restrictToUserProfile = false)
         {
+            errorResponse = "ERROR:OPEN_FAILED";
             try
             {
-                if (!IsPathSafeForRead(path, out string full)) return false;
-                if (safeMode && DangerousOpenExtensions.Contains(Path.GetExtension(full)))
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile))
                     return false;
+                if (safeMode && DangerousOpenExtensions.Contains(Path.GetExtension(full)))
+                {
+                    errorResponse = "BLOCKED:SAFE_MODE";
+                    return false;
+                }
                 if (File.Exists(full) || Directory.Exists(full))
                 {
                     Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+                    errorResponse = "OK";
                     return true;
                 }
                 return false;
@@ -343,35 +591,35 @@ namespace ProPcRemote
             catch { return false; }
         }
 
-        public static string ResolveReceiveInboxPath()
+        public static string ResolveReceiveInboxPath(string? customReceiveInbox = null, bool restrictToUserProfile = false)
         {
             string defaultInbox = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "Downloads",
                 "ProPcRemote");
-            string candidate = string.IsNullOrWhiteSpace(CustomReceiveInbox) ? defaultInbox : CustomReceiveInbox!;
-            if (!IsPathSafeForMutation(candidate, out string safePath))
+            string candidate = string.IsNullOrWhiteSpace(customReceiveInbox) ? defaultInbox : customReceiveInbox!;
+            if (!IsPathSafeForMutation(candidate, out string safePath, restrictToUserProfile))
                 safePath = defaultInbox;
             try { Directory.CreateDirectory(safePath); } catch { }
             return safePath;
         }
 
-        public static string GetQuickFoldersJson()
+        public static string GetQuickFoldersJson(string? customReceiveInbox = null, bool restrictToUserProfile = false)
         {
             try
             {
                 var list = new List<object>
                 {
-                    new { name = "PC Inbox", path = ResolveReceiveInboxPath() },
+                    new { name = "PC Inbox", path = ResolveReceiveInboxPath(customReceiveInbox, restrictToUserProfile) },
                 };
                 void AddFolder(string label, Environment.SpecialFolder folder)
                 {
                     string p = Environment.GetFolderPath(folder);
-                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p) && IsPathSafeForRead(p, out string safe))
+                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p) && IsPathSafeForRead(p, out string safe, restrictToUserProfile))
                         list.Add(new { name = label, path = safe });
                 }
                 string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-                if (Directory.Exists(downloads) && IsPathSafeForRead(downloads, out string safeDl))
+                if (Directory.Exists(downloads) && IsPathSafeForRead(downloads, out string safeDl, restrictToUserProfile))
                     list.Add(new { name = "Downloads", path = safeDl });
                 AddFolder("Desktop", Environment.SpecialFolder.DesktopDirectory);
                 AddFolder("Documents", Environment.SpecialFolder.MyDocuments);
@@ -384,11 +632,11 @@ namespace ProPcRemote
             }
         }
 
-        public static string ComputeFileSha256Hex(string path)
+        public static string ComputeFileSha256Hex(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForRead(path, out string full)) return "";
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return "";
                 var info = new FileInfo(full);
                 if (!info.Exists || info.Length > MaxChunkedFileBytes) return "";
                 return ComputeStreamSha256Hex(full);
@@ -407,11 +655,11 @@ namespace ProPcRemote
             return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
         }
 
-        public static long GetPartialFileSize(string path)
+        public static long GetPartialFileSize(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForMutation(path, out string full)) return 0;
+                if (!IsPathSafeForMutation(path, out string full, restrictToUserProfile)) return 0;
                 string partPath = full + ".propc.part";
                 var info = new FileInfo(partPath);
                 return info.Exists ? info.Length : 0;
@@ -438,13 +686,13 @@ namespace ProPcRemote
             catch { return desiredPath; }
         }
 
-        public static bool CommitUploadedFileWithHash(string path, string expectedSha256Hex)
+        public static bool CommitUploadedFileWithHash(string path, string expectedSha256Hex, bool restrictToUserProfile = false)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(expectedSha256Hex) || expectedSha256Hex.Length != 64)
                     return false;
-                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
 
                 string partPath = fullPath + ".propc.part";
                 object partLock = _partFileLocks.GetOrAdd(partPath, _ => new object());
@@ -465,14 +713,60 @@ namespace ProPcRemote
             catch { return false; }
         }
 
-        public static string GetFileInfoJson(string path)
+        public static bool AbortPartialUpload(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForRead(path, out string full)) return "{}";
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
+                string partPath = fullPath + ".propc.part";
+                if (_partFileLocks.TryRemove(partPath, out object? partLock) && partLock != null)
+                {
+                    lock (partLock)
+                    {
+                        if (File.Exists(partPath)) File.Delete(partPath);
+                    }
+                    return true;
+                }
+                if (File.Exists(partPath)) File.Delete(partPath);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static int CleanupStalePartFiles(string directory, TimeSpan maxAge)
+        {
+            int removed = 0;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+                    return 0;
+                DateTime cutoff = DateTime.UtcNow - maxAge;
+                foreach (string partFile in Directory.EnumerateFiles(directory, "*.propc.part", SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTimeUtc(partFile) < cutoff)
+                        {
+                            _partFileLocks.TryRemove(partFile, out _);
+                            File.Delete(partFile);
+                            removed++;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return removed;
+        }
+
+        public static string GetFileInfoJson(string path, bool restrictToUserProfile = false)
+        {
+            try
+            {
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return "{}";
                 var info = new FileInfo(full);
                 if (!info.Exists) return "{}";
-                long partBytes = GetPartialFileSize(full);
+                long partBytes = GetPartialFileSize(full, restrictToUserProfile);
                 string sha = info.Length <= 64 * 1024 * 1024 ? ComputeStreamSha256Hex(full) : "";
                 return JsonSerializer.Serialize(new
                 {
@@ -487,11 +781,11 @@ namespace ProPcRemote
             catch { return "{}"; }
         }
 
-        public static string ReadFileBase64(string path)
+        public static string ReadFileBase64(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForRead(path, out string full)) return "";
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return "";
                 var info = new FileInfo(full);
                 if (!info.Exists || info.Length > MaxSingleFileBytes) return "";
                 return Convert.ToBase64String(File.ReadAllBytes(full));
@@ -499,12 +793,12 @@ namespace ProPcRemote
             catch { return ""; }
         }
 
-        public static string ReadFileChunkBase64(string path, long offset, int length)
+        public static string ReadFileChunkBase64(string path, long offset, int length, bool restrictToUserProfile = false)
         {
             try
             {
                 if (offset < 0 || length <= 0 || length > MaxChunkSliceBytes) return "";
-                if (!IsPathSafeForRead(path, out string full)) return "";
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return "";
                 var info = new FileInfo(full);
                 if (!info.Exists || info.Length > MaxChunkedFileBytes || offset >= info.Length) return "";
 
@@ -518,11 +812,11 @@ namespace ProPcRemote
             catch { return ""; }
         }
 
-        public static bool WriteFileBase64(string path, string base64)
+        public static bool WriteFileBase64(string path, string base64, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
                 byte[] bytes = Convert.FromBase64String(base64);
                 if (bytes.Length > MaxSingleFileBytes) return false;
                 string? dir = Path.GetDirectoryName(fullPath);
@@ -533,13 +827,12 @@ namespace ProPcRemote
             catch { return false; }
         }
 
-        public static bool WriteFileChunkBase64(string path, long offset, string base64, bool isFinal)
+        public static bool WriteFileChunkBytes(string path, long offset, ReadOnlySpan<byte> bytes, bool isFinal, bool restrictToUserProfile = false)
         {
             try
             {
                 if (offset < 0 || offset > MaxChunkedFileBytes) return false;
-                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
-                byte[] bytes = Convert.FromBase64String(base64);
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
                 if (bytes.Length > MaxChunkSliceBytes || offset + bytes.Length > MaxChunkedFileBytes)
                     return false;
 
@@ -554,7 +847,7 @@ namespace ProPcRemote
                     using (var fs = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 262144))
                     {
                         fs.Seek(offset, SeekOrigin.Begin);
-                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Write(bytes);
                     }
 
                     if (isFinal)
@@ -569,14 +862,25 @@ namespace ProPcRemote
             catch { return false; }
         }
 
-        public static string ListDirectory(string path)
+        public static bool WriteFileChunkBase64(string path, long offset, string base64, bool isFinal, bool restrictToUserProfile = false)
+        {
+            try
+            {
+                if (offset < 0 || offset > MaxChunkedFileBytes) return false;
+                byte[] bytes = Convert.FromBase64String(base64);
+                return WriteFileChunkBytes(path, offset, bytes, isFinal, restrictToUserProfile);
+            }
+            catch { return false; }
+        }
+
+        public static string ListDirectory(string path, bool restrictToUserProfile = false)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(path))
                     path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-                if (!IsPathSafeForRead(path, out string safePath))
+                if (!IsPathSafeForRead(path, out string safePath, restrictToUserProfile))
                     return "[]";
 
                 var dir = new DirectoryInfo(safePath);
@@ -613,11 +917,11 @@ namespace ProPcRemote
             }
         }
 
-        public static bool CreateFolder(string path)
+        public static bool CreateFolder(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
                 Directory.CreateDirectory(fullPath);
                 return true;
             }
@@ -627,11 +931,11 @@ namespace ProPcRemote
         /// <summary>
         /// Non-destructive soft delete: sends target file or folder to the Windows Recycle Bin.
         /// </summary>
-        public static bool DeletePath(string path)
+        public static bool DeletePath(string path, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForMutation(path, out string fullPath)) return false;
+                if (!IsPathSafeForMutation(path, out string fullPath, restrictToUserProfile)) return false;
                 if (Directory.Exists(fullPath))
                 {
                     Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
@@ -653,12 +957,12 @@ namespace ProPcRemote
             catch { return false; }
         }
 
-        public static bool RenamePath(string oldPath, string newPath)
+        public static bool RenamePath(string oldPath, string newPath, bool restrictToUserProfile = false)
         {
             try
             {
-                if (!IsPathSafeForMutation(oldPath, out string src) ||
-                    !IsPathSafeForMutation(newPath, out string dst))
+                if (!IsPathSafeForMutation(oldPath, out string src, restrictToUserProfile) ||
+                    !IsPathSafeForMutation(newPath, out string dst, restrictToUserProfile))
                     return false;
                 if (Directory.Exists(src)) { Directory.Move(src, dst); return true; }
                 if (File.Exists(src)) { File.Move(src, dst); return true; }
@@ -677,32 +981,45 @@ namespace ProPcRemote
             catch { }
         }
 
-        public static void OpenTaskManager() => Process.Start("taskmgr.exe");
-        public static void OpenCommandPrompt() => Process.Start("cmd.exe");
-        public static void OpenPowerShell() => Process.Start("powershell.exe");
+        public static void OpenTaskManager() { try { using var _ = Process.Start("taskmgr.exe"); } catch { } }
+        public static void OpenCommandPrompt() { try { using var _ = Process.Start("cmd.exe"); } catch { } }
+        public static void OpenPowerShell() { try { using var _ = Process.Start("powershell.exe"); } catch { } }
 
         public static string GetRunningAppsJson()
         {
             try
             {
-                var apps = Process.GetProcesses()
-                    .Where(p =>
+                var all = Process.GetProcesses();
+                var list = new List<(string Name, object Item)>();
+                foreach (var p in all)
+                {
+                    try
                     {
-                        try { return p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(p.MainWindowTitle); }
-                        catch { return false; }
-                    })
-                    .OrderBy(p => p.ProcessName, StringComparer.OrdinalIgnoreCase)
+                        if (p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(p.MainWindowTitle))
+                        {
+                            string pName = p.ProcessName;
+                            list.Add((pName, new
+                            {
+                                pid = p.Id,
+                                name = pName,
+                                title = p.MainWindowTitle,
+                                memoryMb = Math.Round(p.WorkingSet64 / (1024.0 * 1024.0), 1),
+                                responding = SafeResponding(p)
+                            }));
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        p.Dispose();
+                    }
+                }
+                var ordered = list
+                    .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                     .Take(50)
-                    .Select(p => new
-                    {
-                        pid = p.Id,
-                        name = p.ProcessName,
-                        title = p.MainWindowTitle,
-                        memoryMb = Math.Round(p.WorkingSet64 / (1024.0 * 1024.0), 1),
-                        responding = SafeResponding(p)
-                    })
+                    .Select(x => x.Item)
                     .ToList();
-                return JsonSerializer.Serialize(apps);
+                return JsonSerializer.Serialize(ordered);
             }
             catch { return "[]"; }
         }
@@ -712,14 +1029,63 @@ namespace ProPcRemote
             try { return p.Responding; } catch { return true; }
         }
 
+        private static bool BringToForegroundPreservingState(IntPtr hwnd)
+        {
+            if (IsIconic(hwnd))
+                ShowWindow(hwnd, SW_RESTORE);
+            else
+                ShowWindow(hwnd, SW_SHOW);
+
+            IntPtr fg = GetForegroundWindow();
+            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+            uint curThread = GetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (fgThread != 0 && fgThread != curThread)
+                    attached = AttachThreadInput(curThread, fgThread, true);
+                BringWindowToTop(hwnd);
+                return SetForegroundWindow(hwnd);
+            }
+            finally
+            {
+                if (attached)
+                    AttachThreadInput(curThread, fgThread, false);
+            }
+        }
+
         public static bool FocusProcess(int pid)
         {
             try
             {
                 using var p = Process.GetProcessById(pid);
                 if (p.MainWindowHandle == IntPtr.Zero) return false;
-                ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
-                return SetForegroundWindow(p.MainWindowHandle);
+                return BringToForegroundPreservingState(p.MainWindowHandle);
+            }
+            catch { return false; }
+        }
+
+        public static bool MinimizeProcess(int pid)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (p.MainWindowHandle == IntPtr.Zero) return false;
+                return ShowWindow(p.MainWindowHandle, SW_MINIMIZE);
+            }
+            catch { return false; }
+        }
+
+        public static bool MaximizeProcess(int pid)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (p.MainWindowHandle == IntPtr.Zero) return false;
+                IntPtr hwnd = p.MainWindowHandle;
+                ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+                BringToForegroundPreservingState(hwnd);
+                return true;
             }
             catch { return false; }
         }
@@ -750,48 +1116,106 @@ namespace ProPcRemote
         {
             foreach (var p in Process.GetProcesses())
             {
-                try { if (p.Id != Environment.ProcessId && !p.Responding && p.MainWindowHandle != IntPtr.Zero) p.Kill(); } catch { }
+                try
+                {
+                    if (p.Id != Environment.ProcessId && !p.Responding && p.MainWindowHandle != IntPtr.Zero)
+                        p.Kill();
+                }
+                catch { }
+                finally
+                {
+                    p.Dispose();
+                }
             }
+        }
+
+        private static readonly Dictionary<string, string> LaunchExecutableMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["chrome"] = "chrome.exe",
+            ["notepad"] = "notepad.exe",
+            ["calc"] = "calc.exe",
+            ["calculator"] = "calc.exe",
+            ["edge"] = "msedge.exe",
+            ["explorer"] = "explorer.exe",
+            ["paint"] = "mspaint.exe",
+            ["firefox"] = "firefox.exe",
+            ["terminal"] = "wt.exe",
+            ["vscode"] = "code.exe",
+            ["taskmgr"] = "taskmgr.exe",
+        };
+
+        public static string? ResolveLaunchExecutable(string? appName)
+        {
+            if (string.IsNullOrWhiteSpace(appName)) return null;
+            return LaunchExecutableMap.TryGetValue(appName.Trim(), out var exe) ? exe : null;
         }
 
         public static bool LaunchApp(string appName)
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["chrome"] = "chrome.exe",
-                ["notepad"] = "notepad.exe",
-                ["calculator"] = "calc.exe",
-                ["edge"] = "msedge.exe",
-                ["explorer"] = "explorer.exe",
-                ["paint"] = "mspaint.exe",
-                ["firefox"] = "firefox.exe",
-                ["terminal"] = "wt.exe",
-                ["vscode"] = "code.exe",
-                ["taskmgr"] = "taskmgr.exe",
-            };
-            if (!map.TryGetValue(appName.Trim(), out var exe)) return false;
+            string? exe = ResolveLaunchExecutable(appName);
+            if (exe == null) return false;
             try
             {
-                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+                using var _ = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
                 return true;
             }
             catch { return false; }
         }
 
-        // ── Screenshot ───────────────────────────────────────────────────────
-        public static string TakeScreenshot()
+        public static string TakeScreenshot(string? displayId = null)
         {
             try
             {
-                var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                string? target = string.IsNullOrWhiteSpace(displayId) ? null : displayId;
+                Screen? chosen = null;
+                if (!string.IsNullOrWhiteSpace(target))
+                {
+                    chosen = Screen.AllScreens.FirstOrDefault(s =>
+                        string.Equals(s.DeviceName, target, StringComparison.OrdinalIgnoreCase));
+                }
+                var bounds = (chosen ?? Screen.PrimaryScreen)?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
                 using var bmp = new Bitmap(bounds.Width, bounds.Height);
                 using var g = Graphics.FromImage(bmp);
                 g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
-                using var ms = new MemoryStream();
-                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
-                return Convert.ToBase64String(ms.ToArray());
+                byte[] jpegBytes = EncodeJpegWithQuality(bmp, 80L);
+                if (jpegBytes.Length > 9 * 1024 * 1024)
+                    jpegBytes = EncodeJpegWithQuality(bmp, 50L);
+                return Convert.ToBase64String(jpegBytes);
             }
             catch (Exception ex) { return $"ERROR:{ex.Message}"; }
+        }
+
+        private static byte[] EncodeJpegWithQuality(Bitmap bmp, long quality)
+        {
+            using var ms = new MemoryStream();
+            var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()
+                .FirstOrDefault(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+            if (codec != null)
+            {
+                using var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                bmp.Save(ms, codec, ep);
+            }
+            else
+            {
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+            }
+            return ms.ToArray();
+        }
+
+        public static bool SaveScreenshotToInbox()
+        {
+            try
+            {
+                string b64 = TakeScreenshot();
+                if (string.IsNullOrWhiteSpace(b64) || b64.StartsWith("ERROR:", StringComparison.Ordinal))
+                    return false;
+                string inbox = ResolveReceiveInboxPath();
+                string dest = GetUniqueDestinationPath(Path.Combine(inbox, $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.jpg"));
+                File.WriteAllBytes(dest, Convert.FromBase64String(b64));
+                return true;
+            }
+            catch { return false; }
         }
 
         // ── Network helpers ──────────────────────────────────────────────────
@@ -819,11 +1243,36 @@ namespace ProPcRemote
 
     public static class SystemInfoProvider
     {
-        private static readonly PerformanceCounter _cpu =
-            new PerformanceCounter("Processor", "% Processor Time", "_Total");
+        private static PerformanceCounter? _cpu;
+        private static bool _cpuInitAttempted;
         private static bool _cpuPrimed;
         private static DateTime _lastGpuQueryUtc = DateTime.MinValue;
         private static double _cachedGpuLoad;
+
+        private static float ReadCpuPercentSafe()
+        {
+            try
+            {
+                if (!_cpuInitAttempted)
+                {
+                    _cpuInitAttempted = true;
+                    _cpu = new PerformanceCounter("Processor", "% Processor Time", "_Total");
+                }
+                if (_cpu == null) return 0f;
+                float cpu = _cpu.NextValue();
+                if (!_cpuPrimed)
+                {
+                    _cpuPrimed = true;
+                    System.Threading.Thread.Sleep(50);
+                    cpu = _cpu.NextValue();
+                }
+                return cpu;
+            }
+            catch
+            {
+                return 0f;
+            }
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MEMORYSTATUSEX
@@ -842,15 +1291,11 @@ namespace ProPcRemote
         [DllImport("kernel32.dll")]
         private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
-        public static string GetInfoJson()
+        public static string GetInfoJson() => GetInfoJson(safeMode: false);
+
+        public static string GetInfoJson(bool safeMode)
         {
-            float cpu = _cpu.NextValue();
-            if (!_cpuPrimed)
-            {
-                _cpuPrimed = true;
-                System.Threading.Thread.Sleep(50);
-                cpu = _cpu.NextValue();
-            }
+            float cpu = ReadCpuPercentSafe();
 
             var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
             GlobalMemoryStatusEx(ref mem);
@@ -862,6 +1307,7 @@ namespace ProPcRemote
                 .Select(d => new
                 {
                     letter = d.Name.TrimEnd('\\'),
+                    label = SafeVolumeLabel(d),
                     totalGb = Math.Round(d.TotalSize / 1073741824.0, 1),
                     freeGb = Math.Round(d.AvailableFreeSpace / 1073741824.0, 1)
                 }).ToList();
@@ -869,6 +1315,8 @@ namespace ProPcRemote
             var ips = NetworkServer.GetLocalIps();
             var battery = GetBattery();
             double gpuLoad = GetGpuLoadCached();
+            var media = MediaController.GetActiveMediaInfo();
+            var cursor = MouseController.GetNormalizedCursorPosition();
 
             var info = new
             {
@@ -888,11 +1336,29 @@ namespace ProPcRemote
                 volumePercent = MediaController.GetVolumePercent(),
                 isMuted = MediaController.GetMute(),
                 nightLight = SystemController.IsNightLightOn(),
-                safeMode = CommandDispatcher.SafeModeEnabled,
+                powerMode = SystemController.GetActivePowerMode(),
+                isMediaPlaying = media.IsPlaying,
+                mediaTitle = media.Title,
+                mediaArtist = media.Artist,
+                cursorX = cursor.X,
+                cursorY = cursor.Y,
+                safeMode = safeMode,
                 activeWindowTitle = SystemController.GetActiveWindowTitle(),
             };
 
             return JsonSerializer.Serialize(info);
+        }
+
+        private static string SafeVolumeLabel(DriveInfo d)
+        {
+            try
+            {
+                return string.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local Disk" : d.VolumeLabel.Trim();
+            }
+            catch
+            {
+                return "Local Disk";
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -953,29 +1419,73 @@ namespace ProPcRemote
 
     public static class ClipboardController
     {
-        public static string GetText()
+        public static bool TryGetText(out string text)
         {
             string result = "";
+            bool ok = false;
             var thread = new System.Threading.Thread(() =>
             {
-                try { result = Clipboard.GetText(); } catch { }
+                for (int attempt = 0; attempt < 4; attempt++)
+                {
+                    try
+                    {
+                        result = Clipboard.GetText();
+                        ok = true;
+                        return;
+                    }
+                    catch (ExternalException)
+                    {
+                        System.Threading.Thread.Sleep(25);
+                    }
+                    catch
+                    {
+                        return;
+                    }
+                }
             });
             thread.SetApartmentState(System.Threading.ApartmentState.STA);
             thread.Start();
-            thread.Join(2000);
-            return result;
+            if (!thread.Join(2000))
+            {
+                text = "";
+                return false;
+            }
+            text = result;
+            return ok;
         }
 
-        public static void SetText(string text)
+        public static string GetText() => TryGetText(out var text) ? text : "";
+
+        public static bool SetText(string text)
         {
-            if (string.IsNullOrEmpty(text)) return;
+            bool ok = false;
             var thread = new System.Threading.Thread(() =>
             {
-                try { Clipboard.SetText(text); } catch { }
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    try
+                    {
+                        if (string.IsNullOrEmpty(text))
+                            Clipboard.Clear();
+                        else
+                            Clipboard.SetText(text);
+                        ok = true;
+                        return;
+                    }
+                    catch (ExternalException)
+                    {
+                        System.Threading.Thread.Sleep(25);
+                    }
+                    catch
+                    {
+                        return;
+                    }
+                }
             });
             thread.SetApartmentState(System.Threading.ApartmentState.STA);
             thread.Start();
-            thread.Join(2000);
+            if (!thread.Join(2000)) return false;
+            return ok;
         }
     }
 }

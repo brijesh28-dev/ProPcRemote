@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/screenshot_dialog.dart';
 import '../controls_viewmodel.dart';
 
 class ToolsSection extends ConsumerStatefulWidget {
@@ -18,78 +19,25 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
   Future<void> _showLiveScreenshot() async {
     if (_capturing) return;
     setState(() => _capturing = true);
-    final b64 =
-        await ref.read(controlsViewModelProvider.notifier).fetchScreenshotBase64();
-    if (!mounted) return;
-    setState(() => _capturing = false);
-
-    if (b64 == null || b64.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not capture PC screenshot.')),
-      );
-      return;
-    }
-
-    Uint8List bytes;
     try {
-      bytes = base64Decode(b64);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Invalid screenshot payload.')),
-        );
-      }
-      return;
+      await showPcScreenshotDialog(context, ref);
+    } finally {
+      if (mounted) setState(() => _capturing = false);
     }
-
-    if (!mounted) return;
-    final p = context.palette;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: p.surface,
-        insetPadding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-              child: Row(
-                children: [
-                  Text(
-                    'PC Screen Capture',
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: p.textSecondary),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                ],
-              ),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 420),
-              child: InteractiveViewer(
-                child: Image.memory(bytes, fit: BoxFit.contain),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
   }
 
   Future<void> _syncFromPcClipboard() async {
-    final text = await ref.read(controlsViewModelProvider.notifier).getClipboard();
+    final res = await ref.read(controlsViewModelProvider.notifier).getClipboard();
     if (!mounted) return;
+    if (res.startsWith('ERROR:') || res.startsWith('BLOCKED:')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to read PC clipboard: $res')),
+      );
+      return;
+    }
     final p = context.palette;
-    if (text.isNotEmpty) {
-      await Clipboard.setData(ClipboardData(text: text));
+    if (res.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: res));
     }
     if (!mounted) return;
     showDialog<void>(
@@ -101,7 +49,7 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
           style: TextStyle(color: p.textPrimary, fontSize: 16),
         ),
         content: SelectableText(
-          text.isEmpty ? '(Clipboard is empty)' : text,
+          res.isEmpty ? '(Clipboard is empty)' : res,
           style: TextStyle(color: p.textSecondary, fontSize: 13),
         ),
         actions: [
@@ -125,20 +73,45 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
       }
       return;
     }
-    final sanitized = text.replaceAll('\n', ' ').replaceAll('\r', '');
-    final clipped =
-        sanitized.length > 4000 ? sanitized.substring(0, 4000) : sanitized;
-    ref.read(controlsViewModelProvider.notifier).sendRaw('KEY:TYPE:$clipped');
-    if (mounted) {
+    final clipped = text.length > 65536 ? text.substring(0, 65536) : text;
+    final reply = await ref
+        .read(controlsViewModelProvider.notifier)
+        .sendClipboardToPc(clipped);
+    if (!mounted) return;
+    if (reply != 'OK') {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sent phone clipboard text to PC.')),
+        SnackBar(
+          content: Text(
+            reply == null
+                ? 'Connect to PC to paste clipboard.'
+                : 'Failed to update PC clipboard: $reply',
+          ),
+        ),
       );
+      return;
     }
+    ref.read(controlsViewModelProvider.notifier).sendRaw('CMD:Paste');
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Copied to PC clipboard and pasted.')),
+    );
   }
 
   Future<void> _showSysInfo() async {
     final info = await ref.read(controlsViewModelProvider.notifier).getSysInfo();
     if (!mounted) return;
+    if (info.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect to PC to inspect hardware info.')),
+      );
+      return;
+    }
+
+    Map<String, dynamic>? decoded;
+    try {
+      final raw = jsonDecode(info);
+      if (raw is Map<String, dynamic>) decoded = raw;
+    } catch (_) {}
+
     final p = context.palette;
     showDialog<void>(
       context: context,
@@ -149,14 +122,20 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
           style: TextStyle(color: p.textPrimary, fontSize: 16),
         ),
         content: SingleChildScrollView(
-          child: SelectableText(
-            info,
-            style: TextStyle(
-              color: p.textSecondary,
-              fontFamily: 'monospace',
-              fontSize: 12,
-            ),
-          ),
+          child: decoded == null
+              ? SelectableText(
+                  info,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _formatSysInfoRows(p, decoded),
+                ),
         ),
         actions: [
           TextButton(
@@ -166,6 +145,60 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
         ],
       ),
     );
+  }
+
+  List<Widget> _formatSysInfoRows(AppPalette p, Map<String, dynamic> d) {
+    Widget row(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 105,
+                child: Text(
+                  label,
+                  style: TextStyle(color: p.textMuted, fontSize: 12),
+                ),
+              ),
+              Expanded(
+                child: SelectableText(
+                  value,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    final drives = (d['drives'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map((drv) =>
+            '${drv['letter']}:\\ (${drv['freeGb']}/${drv['totalGb']} GB)')
+        .join(', ');
+    final ips = (d['ips'] as List<dynamic>? ?? const []).join(', ');
+    final mediaTitle = d['mediaTitle'] as String? ?? '';
+
+    return [
+      row('Hostname', '${d['hostname'] ?? '--'}'),
+      row('CPU Load', '${d['cpu'] ?? 0}%'),
+      row('Memory', '${d['ramUsedGb'] ?? 0} / ${d['ramTotalGb'] ?? 0} GB (${d['ramPercent'] ?? 0}%)'),
+      row('GPU 3D Load', '${d['gpuPercent'] ?? 0}%'),
+      row('Power Mode', '${d['powerMode'] ?? 'Balanced'}'),
+      if (d['hasBattery'] == true)
+        row('Battery', '${d['batteryPercent'] ?? 0}% ${d['isCharging'] == true ? '(Charging)' : ''}'),
+      row('Volume', '${d['volumePercent'] ?? '--'}% ${d['isMuted'] == true ? '(Muted)' : ''}'),
+      row('Brightness', '${d['brightness'] ?? '--'}%'),
+      if (mediaTitle.isNotEmpty) row('Now Playing', mediaTitle),
+      if ((d['activeWindowTitle'] as String? ?? '').isNotEmpty)
+        row('Active App', '${d['activeWindowTitle']}'),
+      if (drives.isNotEmpty) row('Drives', drives),
+      if (ips.isNotEmpty) row('Local IPs', ips),
+      row('Safe Mode', d['safeMode'] == true ? 'Active' : 'Standard'),
+    ];
   }
 
   @override

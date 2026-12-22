@@ -104,6 +104,12 @@ class TouchpadHeader extends StatelessWidget {
                   Icons.vertical_split_rounded,
                   'Split',
                 ),
+                _buildSegment(
+                  context,
+                  TouchpadMode.present,
+                  Icons.slideshow_rounded,
+                  'Present',
+                ),
               ],
             ),
           ),

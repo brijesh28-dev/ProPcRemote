@@ -10,12 +10,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
     <PackageReference Include="System.Management" Version="9.0.7" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\NetworkServer.cs" Link="NetworkServer.cs" />
     <Compile Include="..\Backend\CommandDispatcher.cs" Link="Backend\CommandDispatcher.cs" />
+    <Compile Include="..\Backend\Contracts\**\*.cs" LinkBase="Backend\Contracts" />
+    <Compile Include="..\Backend\Controllers\**\*.cs" LinkBase="Backend\Controllers" />
+    <Compile Include="..\Backend\Dispatch\**\*.cs" LinkBase="Backend\Dispatch" />
+    <Compile Include="..\Backend\Protocol\**\*.cs" LinkBase="Backend\Protocol" />
     <Compile Include="..\Backend\CryptoService.cs" Link="Backend\CryptoService.cs" />
     <Compile Include="..\Backend\KeyboardController.cs" Link="Backend\KeyboardController.cs" />
     <Compile Include="..\Backend\MediaController.cs" Link="Backend\MediaController.cs" />

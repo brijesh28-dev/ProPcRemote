@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:remote_app/core/providers/app_providers.dart';
 import 'package:remote_app/presentation/common/rating_dialog.dart';
 
 void main() {
@@ -8,53 +10,62 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<void> pumpRatingDialog(WidgetTester tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (context) => ElevatedButton(
-            onPressed: () => showDialog(
-              context: context,
-              builder: (_) => const RatingDialog(),
+  Future<SharedPreferences> pumpRatingDialog(WidgetTester tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showDialog(
+                  context: context,
+                  builder: (_) => const RatingDialog(),
+                ),
+                child: const Text('Show Dialog'),
+              ),
             ),
-            child: const Text('Show Dialog'),
           ),
         ),
       ),
-    ));
+    );
     await tester.tap(find.text('Show Dialog'));
     await tester.pumpAndSettle();
+    return prefs;
   }
 
-  testWidgets('RatingDialog shows correctly and responds to rating', (WidgetTester tester) async {
-    await pumpRatingDialog(tester);
+  testWidgets('RatingDialog persists typed feedback when rating < 4', (WidgetTester tester) async {
+    final prefs = await pumpRatingDialog(tester);
 
     expect(find.text('Enjoying Pro PC Remote?'), findsOneWidget);
-    
-    // Tap on the 3rd star
+
     await tester.tap(find.byIcon(Icons.star_border).at(2));
     await tester.pumpAndSettle();
 
-    // Click submit
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
 
-    // Should show feedback form for 3 stars
-    expect(find.text('We\'re sorry to hear that'), findsOneWidget);
+    expect(find.text('Send Feedback'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Multi-display needs DDC support');
+    await tester.tap(find.text('Save Feedback'));
+    await tester.pumpAndSettle();
+
+    final saved = prefs.getStringList('user_feedback_history') ?? [];
+    expect(saved.length, 1);
+    expect(saved.first, contains('Multi-display needs DDC support'));
   });
 
-  testWidgets('RatingDialog redirects for 5 stars', (WidgetTester tester) async {
-    await pumpRatingDialog(tester);
+  testWidgets('RatingDialog copies GitHub repo link for >= 4 stars', (WidgetTester tester) async {
+    final prefs = await pumpRatingDialog(tester);
 
-    // Tap on the 5th star
     await tester.tap(find.byIcon(Icons.star_border).last);
     await tester.pumpAndSettle();
 
-    // Click submit
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
 
-    // Should show snackbar for redirect
-    expect(find.text('Redirecting to App Store...'), findsOneWidget);
+    expect(find.textContaining('GitHub link copied'), findsOneWidget);
+    expect(prefs.getBool('do_not_ask_rating'), isTrue);
   });
 }

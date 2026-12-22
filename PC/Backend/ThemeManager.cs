@@ -36,6 +36,7 @@ namespace ProPcRemote.Backend
             "ProPcRemote",
             "ui_settings.json");
 
+        public static IRemotePolicyStore PolicyStore { get; } = new InMemoryRemotePolicyStore();
         public static AppThemeMode CurrentTheme { get; private set; } = AppThemeMode.Dark;
         public static bool SafeMode { get; private set; }
         public static bool RequirePinApproval { get; private set; } = true;
@@ -122,12 +123,15 @@ namespace ProPcRemote.Backend
 
         private static void SyncStaticPolicies()
         {
-            CommandDispatcher.SafeModeEnabled = SafeMode;
-            CommandDispatcher.AllowInput = AllowInput;
-            CommandDispatcher.AllowFileAccess = AllowFileAccess;
-            CommandDispatcher.AllowPowerControls = AllowPowerControls;
-            SystemController.RestrictFilesToUserProfile = RestrictFilesToUserProfile;
-            SystemController.CustomReceiveInbox = string.IsNullOrWhiteSpace(ReceiveFolder) ? null : ReceiveFolder;
+            PolicyStore.Update(prev => prev with
+            {
+                SafeModeEnabled = SafeMode,
+                AllowInput = AllowInput,
+                AllowFileAccess = AllowFileAccess,
+                AllowPowerControls = AllowPowerControls,
+                RestrictFilesToUserProfile = RestrictFilesToUserProfile,
+                CustomReceiveInbox = string.IsNullOrWhiteSpace(ReceiveFolder) ? null : ReceiveFolder
+            });
         }
 
         public static void ApplyTheme(AppThemeMode mode, bool persist = true)

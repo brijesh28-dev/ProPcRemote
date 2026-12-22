@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../common/offline_banner.dart';
 import '../qr/qr_scanner_screen.dart';
 import 'settings_viewmodel.dart';
+import '../common/rating_dialog.dart';
 import 'components/settings_category_card.dart';
 import 'components/settings_section_title.dart';
 import 'screens/settings_sub_screens.dart';
@@ -23,6 +24,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _showPinDialog(BuildContext context, String currentPin) async {
     final p = context.palette;
     final controller = TextEditingController(text: currentPin);
+    final formKey = GlobalKey<FormState>();
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -31,25 +33,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           'Pairing PIN',
           style: TextStyle(color: p.textPrimary, fontSize: 16),
         ),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          style: TextStyle(
-            color: p.textPrimary,
-            fontSize: 20,
-            letterSpacing: 6,
-            fontWeight: FontWeight.w700,
-          ),
-          textAlign: TextAlign.center,
-          decoration: InputDecoration(
-            hintText: '6-digit PIN',
-            hintStyle: TextStyle(color: p.textDisabled, letterSpacing: 1),
-            filled: true,
-            fillColor: p.surfaceInset,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: p.border),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 20,
+              letterSpacing: 6,
+              fontWeight: FontWeight.w700,
+            ),
+            textAlign: TextAlign.center,
+            validator: (v) {
+              final cleaned = (v ?? '').trim();
+              if (cleaned.length != 6 || int.tryParse(cleaned) == null) {
+                return 'PIN must be 6 digits';
+              }
+              return null;
+            },
+            decoration: InputDecoration(
+              hintText: '6-digit PIN',
+              hintStyle: TextStyle(color: p.textDisabled, letterSpacing: 1),
+              filled: true,
+              fillColor: p.surfaceInset,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: p.border),
+              ),
             ),
           ),
         ),
@@ -63,7 +75,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               backgroundColor: p.primary,
               foregroundColor: Colors.white,
             ),
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.of(ctx).pop(controller.text.trim());
+              }
+            },
             child: const Text('Save PIN'),
           ),
         ],
@@ -132,7 +148,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: Icons.touch_app_outlined,
         title: 'Touchpad & Haptics',
         description: 'Pointer sensitivity, natural scroll & key feedback',
-        value: '${settings.pointerSpeed.toStringAsFixed(1)}x speed',
+        value: '${(1.0 + settings.pointerSpeed * 3.0).toStringAsFixed(1)}x speed',
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const TouchpadSettingsScreen()),
@@ -180,6 +196,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const AdvancedSettingsScreen()),
+        ),
+      ),
+      _SettingItem(
+        section: 'Diagnostics',
+        icon: Icons.star_outline_rounded,
+        title: 'Rate & Feedback',
+        description: 'Share feedback or copy the Pro PC Remote GitHub link',
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (_) => const RatingDialog(),
         ),
       ),
     ].where((item) {

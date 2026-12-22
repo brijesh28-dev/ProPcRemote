@@ -21,7 +21,8 @@ namespace ProPcRemote.Cli
                 case "serve":
                     return RunServe(
                         safeMode: args.Contains("--safe-mode"),
-                        userFilesOnly: args.Contains("--user-files-only"));
+                        userFilesOnly: args.Contains("--user-files-only"),
+                        autoApprovePin: args.Contains("--auto-approve-pin"));
                 case "qr":
                     return RunQr(args.Contains("--json"));
                 case "pin":
@@ -44,12 +45,18 @@ namespace ProPcRemote.Cli
             }
         }
 
-        private static int RunServe(bool safeMode, bool userFilesOnly)
+        private static int RunServe(bool safeMode, bool userFilesOnly, bool autoApprovePin = false)
         {
-            CommandDispatcher.SafeModeEnabled = safeMode;
-            SystemController.RestrictFilesToUserProfile = userFilesOnly;
+            var policy = new ProPcRemote.Backend.InMemoryRemotePolicyStore(
+                new ProPcRemote.Backend.RemotePolicySnapshot(
+                    SafeModeEnabled: safeMode,
+                    RestrictFilesToUserProfile: userFilesOnly));
 
-            var server = new NetworkServer();
+            var server = new NetworkServer(policyStore: policy)
+            {
+                RequirePinApproval = !autoApprovePin
+            };
+            server.OnPairApprovalRequested = req => PromptCliApprovalAsync(req);
             using var exitEvent = new ManualResetEventSlim(false);
 
             Console.CancelKeyPress += (_, e) =>
@@ -169,12 +176,35 @@ namespace ProPcRemote.Cli
             Console.WriteLine(QrMatrixGenerator.RenderTerminal(payload));
         }
 
+        private static async System.Threading.Tasks.Task<bool> PromptCliApprovalAsync(PendingPairRequest req)
+        {
+            Console.WriteLine();
+            Console.WriteLine("==========================================");
+            Console.WriteLine($"  PIN PAIRING REQUEST: {req.DeviceName} ({req.RemoteIp})");
+            if (!string.IsNullOrEmpty(req.SasCode))
+                Console.WriteLine($"  Verification Code (SAS): {req.SasCode}");
+            Console.Write("  Approve pairing? [y/N] (auto-denies in 45s): ");
+
+            var readTask = System.Threading.Tasks.Task.Run(() => Console.ReadLine());
+            var completed = await System.Threading.Tasks.Task.WhenAny(
+                readTask,
+                System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(45)));
+            if (completed != readTask)
+            {
+                Console.WriteLine("timed out (denied).");
+                return false;
+            }
+            string? answer = await readTask;
+            return string.Equals(answer?.Trim(), "y", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void PrintHelp()
         {
             Console.WriteLine("ProPcRemote CLI (propcremote-cli)");
             Console.WriteLine();
             Console.WriteLine("Usage:");
-            Console.WriteLine("  propcremote-cli serve [--safe-mode] [--user-files-only]");
+            Console.WriteLine("  propcremote-cli serve [--safe-mode] [--user-files-only] [--auto-approve-pin]");
             Console.WriteLine("  propcremote-cli qr [--json]");
             Console.WriteLine("  propcremote-cli pin");
             Console.WriteLine("  propcremote-cli status");

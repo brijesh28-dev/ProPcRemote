@@ -16,7 +16,6 @@ namespace ProPcRemote.Tests
 
         public void Dispose()
         {
-            SystemController.RestrictFilesToUserProfile = false;
             try { Directory.Delete(_tempDir, recursive: true); } catch { }
         }
 
@@ -39,13 +38,12 @@ namespace ProPcRemote.Tests
         [Fact]
         public void PathGuard_RestrictToUserProfile_BlocksOutsideProfile()
         {
-            SystemController.RestrictFilesToUserProfile = true;
             string inside = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "test.txt");
             string outside = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\", "OutsideFolder", "file.txt");
 
-            Assert.True(SystemController.IsPathSafeForRead(inside, out _));
-            Assert.False(SystemController.IsPathSafeForRead(outside, out _));
-            Assert.False(SystemController.IsPathSafeForMutation(outside, out _));
+            Assert.True(SystemController.IsPathSafeForRead(inside, out _, restrictToUserProfile: true));
+            Assert.False(SystemController.IsPathSafeForRead(outside, out _, restrictToUserProfile: true));
+            Assert.False(SystemController.IsPathSafeForMutation(outside, out _, restrictToUserProfile: true));
         }
 
         [Fact]

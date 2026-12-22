@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import '../../../core/models/protocol_models.dart';
 import '../../../core/theme/app_colors.dart';
 
 class DisplaySection extends StatelessWidget {
   final double brightness;
   final String selectedDisplay;
-  final List<String> availableDisplays;
+  final List<DisplayInfo> availableDisplays;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onBrightnessChangeEnd;
   final ValueChanged<String> onDisplayChanged;
+  final VoidCallback? onRefreshDisplays;
   final VoidCallback onTurnOffDisplay;
 
   const DisplaySection({
@@ -18,6 +20,7 @@ class DisplaySection extends StatelessWidget {
     required this.onBrightnessChanged,
     required this.onBrightnessChangeEnd,
     required this.onDisplayChanged,
+    this.onRefreshDisplays,
     required this.onTurnOffDisplay,
   });
 
@@ -95,24 +98,51 @@ class DisplaySection extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: p.border),
                     ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: selectedDisplay,
-                        dropdownColor: p.surface,
-                        icon: Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: p.textSecondary,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              value: availableDisplays.any((d) => d.id == selectedDisplay)
+                                  ? selectedDisplay
+                                  : (availableDisplays.isNotEmpty
+                                      ? availableDisplays.first.id
+                                      : null),
+                              dropdownColor: p.surface,
+                              icon: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: p.textSecondary,
+                              ),
+                              style: TextStyle(color: p.textPrimary, fontSize: 13),
+                              items: availableDisplays
+                                  .map(
+                                    (d) => DropdownMenuItem<String>(
+                                      value: d.id,
+                                      child: Text(
+                                        d.name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (val) {
+                                if (val != null) onDisplayChanged(val);
+                              },
+                            ),
+                          ),
                         ),
-                        style: TextStyle(color: p.textPrimary, fontSize: 13),
-                        items: availableDisplays
-                            .map(
-                              (d) => DropdownMenuItem(value: d, child: Text(d)),
-                            )
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) onDisplayChanged(val);
-                        },
-                      ),
+                        if (onRefreshDisplays != null)
+                          IconButton(
+                            icon: Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: p.textMuted,
+                            ),
+                            tooltip: 'Refresh Displays',
+                            onPressed: onRefreshDisplays,
+                          ),
+                      ],
                     ),
                   ),
                 ),

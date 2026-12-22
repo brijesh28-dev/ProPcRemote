@@ -25,7 +25,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   bool _showFnKeys = false;
 
   void _submitText() {
-    final text = _textController.text.trim();
+    final text = _textController.text;
     if (text.isNotEmpty) {
       if (widget.hapticFeedback) HapticFeedback.lightImpact();
       widget.onSendText(text);

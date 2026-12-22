@@ -3,7 +3,7 @@ import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
 class TransferCard extends StatelessWidget {
-  final MockTransfer transfer;
+  final FileTransferItem transfer;
   final VoidCallback onPauseResume;
   final VoidCallback onCancel;
   final VoidCallback? onAccept;
@@ -37,18 +37,18 @@ class TransferCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isTransferring = transfer.state == TransferState.transferring ||
-        transfer.state == TransferState.verifying;
+    final isTransferring = transfer.state == TransferState.transferring;
+    final isVerifying = transfer.state == TransferState.verifying;
     final isAwaiting = transfer.state == TransferState.awaitingApproval;
     final isPaused = transfer.state == TransferState.paused;
     final isCompleted = transfer.state == TransferState.completed;
-    final isFailed = transfer.state == TransferState.failed ||
-        transfer.state == TransferState.declined;
+    final isDeclined = transfer.state == TransferState.declined;
+    final isFailed = transfer.state == TransferState.failed;
     final isCancelled = transfer.state == TransferState.cancelled;
 
     final Color accent = isCompleted
         ? p.success
-        : (isFailed
+        : (isFailed || isDeclined
             ? p.error
             : (isAwaiting || isPaused || isCancelled
                 ? Colors.amberAccent
@@ -166,6 +166,18 @@ class TransferCard extends StatelessWidget {
                   ),
                   child: const Text('Accept', style: TextStyle(fontSize: 12)),
                 ),
+              ] else if (isVerifying) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: p.primary,
+                    ),
+                  ),
+                ),
               ] else if (isTransferring || isPaused) ...[
                 IconButton(
                   icon: Icon(
@@ -181,6 +193,8 @@ class TransferCard extends StatelessWidget {
                 ),
               ] else if (isCompleted)
                 Icon(Icons.check_circle_rounded, color: p.success, size: 20)
+              else if (isDeclined)
+                Icon(Icons.block_rounded, color: p.error, size: 20)
               else if (isFailed || isCancelled) ...[
                 if (onRetry != null)
                   IconButton(
@@ -213,7 +227,11 @@ class TransferCard extends StatelessWidget {
                 child: Text(
                   !isCompleted && !isCancelled && !isAwaiting
                       ? _transferredText()
-                      : (transfer.isUpload ? 'Upload to PC' : 'Saved to Phone'),
+                      : (transfer.isUpload
+                          ? 'Upload to PC'
+                          : (transfer.savedDisplayPath != null
+                              ? 'Saved to ${transfer.savedDisplayPath}'
+                              : 'Saved to Phone')),
                   style: TextStyle(color: p.textDisabled, fontSize: 11),
                 ),
               ),

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart' as fp;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,14 +77,14 @@ class FileBrowserScreen extends ConsumerWidget {
     final picked = await fp.FilePicker.pickFiles();
     if (picked.isEmpty) return;
 
+    final vm = ref.read(filesViewModelProvider.notifier);
     var totalBatchBytes = 0;
-    final filesToUpload = <(File, String)>[];
+    final filesToUpload = <(String, String)>[];
     for (final pf in picked) {
       final path = pf.path;
       if (path == null) continue;
-      final file = File(path);
-      totalBatchBytes += await file.length();
-      filesToUpload.add((file, pf.name));
+      totalBatchBytes += await vm.localFileLength(path);
+      filesToUpload.add((path, pf.name));
     }
     if (filesToUpload.isEmpty) return;
 
@@ -125,17 +125,19 @@ class FileBrowserScreen extends ConsumerWidget {
       if (proceed != true) return;
     }
 
-    final vm = ref.read(filesViewModelProvider.notifier);
-    vm.setTab(FilesTab.transfers);
-    for (final item in filesToUpload) {
-      unawaited(vm.uploadLocalFileToPc(item.$1, item.$2));
+    if (context.mounted) {
+      final vm = ref.read(filesViewModelProvider.notifier);
+      vm.setTab(FilesTab.transfers);
+      for (final item in filesToUpload) {
+        unawaited(vm.uploadLocalFileToPc(item.$1, item.$2));
+      }
     }
   }
 
   Future<void> _showRenameDialog(
     BuildContext context,
     WidgetRef ref,
-    MockFile file,
+    RemoteFileEntry file,
   ) async {
     final p = context.palette;
     final controller = TextEditingController(text: file.name);
@@ -178,13 +180,18 @@ class FileBrowserScreen extends ConsumerWidget {
     );
     controller.dispose();
     if (newName == null || newName.isEmpty || newName == file.name) return;
-    await ref.read(filesViewModelProvider.notifier).renameFile(file.id, newName);
+    final ok = await ref.read(filesViewModelProvider.notifier).renameFile(file.id, newName);
+    if (context.mounted && !ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not rename item on PC.')),
+      );
+    }
   }
 
   Future<void> _confirmDelete(
     BuildContext context,
     WidgetRef ref, {
-    MockFile? singleFile,
+    RemoteFileEntry? singleFile,
   }) async {
     final p = context.palette;
     final settings = ref.read(settingsViewModelProvider);
@@ -237,10 +244,15 @@ class FileBrowserScreen extends ConsumerWidget {
     if (singleFile != null && !state.selectedFileIds.contains(singleFile.id)) {
       vm.toggleMultiSelect(singleFile.id);
     }
-    await vm.deleteSelected();
+    final err = await vm.deleteSelected();
+    if (context.mounted && err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err)),
+      );
+    }
   }
 
-  void _showFileDetails(BuildContext context, MockFile file) {
+  void _showFileDetails(BuildContext context, RemoteFileEntry file) {
     final p = context.palette;
     showDialog<void>(
       context: context,
@@ -258,7 +270,7 @@ class FileBrowserScreen extends ConsumerWidget {
             _detailRow(p, 'Type', file.type.name.toUpperCase()),
             _detailRow(p, 'Size', '${file.size} (${file.sizeBytes} bytes)'),
             _detailRow(p, 'Modified', file.modified),
-            _detailRow(p, 'Path', file.path),
+            _detailRow(p, 'Path', file.displayPath ?? file.path),
           ],
         ),
         actions: [
@@ -441,54 +453,130 @@ class FileBrowserScreen extends ConsumerWidget {
     FilesViewModel vm,
   ) {
     final p = context.palette;
+    final platform = Theme.of(context).platform;
+    final isAndroid = platform == TargetPlatform.android;
+    final isIos = platform == TargetPlatform.iOS;
+    final folderLabel = isIos
+        ? 'Files App · On My iPhone / ProPcRemote'
+        : 'Downloads/ProPcRemote';
+
+    final locationBanner = Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.folder_shared_outlined, color: p.primary, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Saved in File Explorer',
+                  style: TextStyle(
+                    color: p.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+                Text(
+                  folderLabel,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          if (isAndroid)
+            TextButton.icon(
+              onPressed: () async {
+                final opened = await vm.openPublicDownloadsFolder();
+                if (!opened && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Files are saved in Downloads/ProPcRemote'),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.open_in_new_rounded, size: 15),
+              label: const Text('Open', style: TextStyle(fontSize: 12)),
+            ),
+        ],
+      ),
+    );
+
     final files = state.filteredFiles;
     if (files.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.phone_android_rounded,
-                color: p.textDisabled,
-                size: 46,
+      return Column(
+        children: [
+          locationBanner,
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.phone_android_rounded,
+                      color: p.textDisabled,
+                      size: 46,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No downloaded files yet.\nFiles transferred from PC are saved to $folderLabel.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: p.textMuted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.upload_file_rounded, size: 18),
+                      label: const Text('Pick & Upload Any Phone File'),
+                      onPressed: state.isConnected && state.breadcrumbs.isNotEmpty
+                          ? () => _pickAndUploadFile(context, ref)
+                          : null,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                'No downloaded files yet.\nDownload files from PC Drives to access them here.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textMuted, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.upload_file_rounded, size: 18),
-                label: const Text('Pick & Upload Any Phone File'),
-                onPressed: state.isConnected && state.breadcrumbs.isNotEmpty
-                    ? () => _pickAndUploadFile(context, ref)
-                    : null,
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      itemCount: files.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final file = files[index];
-        return FileListItem(
-          file: file,
-          isSelected: false,
-          isMultiSelect: false,
-          onTap: () => _showActionSheet(context, ref, vm, file, true),
-          onLongPress: () => _showActionSheet(context, ref, vm, file, true),
-          onMoreTap: () => _showActionSheet(context, ref, vm, file, true),
-        );
-      },
+    return Column(
+      children: [
+        locationBanner,
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            itemCount: files.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final file = files[index];
+              return FileListItem(
+                file: file,
+                isSelected: false,
+                isMultiSelect: false,
+                onTap: () => _showActionSheet(context, ref, vm, file, true),
+                onLongPress: () => _showActionSheet(context, ref, vm, file, true),
+                onMoreTap: () => _showActionSheet(context, ref, vm, file, true),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -687,11 +775,110 @@ class FileBrowserScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _openLocalPhoneFile(
+    BuildContext context,
+    WidgetRef ref,
+    RemoteFileEntry file,
+  ) async {
+    final p = context.palette;
+    final vm = ref.read(filesViewModelProvider.notifier);
+    if (!await vm.localFileExists(file.path)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('File no longer exists on phone.')),
+        );
+      }
+      return;
+    }
+
+    if (file.type == FileType.image && context.mounted) {
+      final bytes = await vm.readLocalFileBytes(file.path);
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: p.surface,
+          insetPadding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        file.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: InteractiveViewer(child: Image.memory(Uint8List.fromList(bytes), fit: BoxFit.contain)),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
+    final lower = file.name.toLowerCase();
+    final isText = lower.endsWith('.txt') ||
+        lower.endsWith('.md') ||
+        lower.endsWith('.json') ||
+        lower.endsWith('.log') ||
+        lower.endsWith('.csv') ||
+        lower.endsWith('.xml') ||
+        lower.endsWith('.dart') ||
+        lower.endsWith('.cs') ||
+        lower.endsWith('.py') ||
+        lower.endsWith('.js');
+    if (isText && file.sizeBytes <= 256 * 1024 && context.mounted) {
+      final content = await vm.readLocalFileText(file.path);
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          title: Text(file.name, style: TextStyle(color: p.textPrimary, fontSize: 15)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: SelectableText(
+                content,
+                style: TextStyle(color: p.textSecondary, fontFamily: 'monospace', fontSize: 12),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final opened = await ref.read(filesViewModelProvider.notifier).openLocalFileWithSystem(file.path);
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No app found to open ${file.name}')),
+      );
+    }
+  }
+
   void _showActionSheet(
     BuildContext context,
     WidgetRef ref,
     FilesViewModel vm,
-    MockFile file,
+    RemoteFileEntry file,
     bool isPhoneFile,
   ) {
     showModalBottomSheet(
@@ -700,7 +887,20 @@ class FileBrowserScreen extends ConsumerWidget {
       builder: (_) => FileActionSheet(
         file: file,
         isPhoneFile: isPhoneFile,
-        onOpen: () => vm.openFile(file.id),
+        onOpen: isPhoneFile
+            ? () => unawaited(_openLocalPhoneFile(context, ref, file))
+            : () async {
+                if (file.type == FileType.folder) {
+                  vm.openFolder(file.name);
+                } else {
+                  final err = await vm.openFile(file.id);
+                  if (context.mounted && err != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(err)),
+                    );
+                  }
+                }
+              },
         onDownload: isPhoneFile
             ? null
             : () {
@@ -709,7 +909,7 @@ class FileBrowserScreen extends ConsumerWidget {
               },
         onUploadToPc: isPhoneFile
             ? () {
-                vm.uploadLocalFileToPc(File(file.path), file.name);
+                vm.uploadLocalFileToPc(file.path, file.name);
                 vm.setTab(FilesTab.transfers);
               }
             : null,

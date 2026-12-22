@@ -93,6 +93,44 @@ class ConnectedPcsScreen extends ConsumerWidget {
             ),
           ),
           const SettingsSectionTitle(title: 'Actions'),
+          SettingsRow.navigation(
+            icon: Icons.badge_outlined,
+            title: 'Phone Device Name',
+            description: 'Shown on your PC when paired or connected',
+            value: ref.watch(settingsViewModelProvider.select((s) => s.deviceName)),
+            onTap: () async {
+              final ctrl = TextEditingController(
+                text: ref.read(settingsViewModelProvider).deviceName,
+              );
+              final saved = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: p.surface,
+                  title: Text('Phone Device Name', style: TextStyle(color: p.textPrimary)),
+                  content: TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    style: TextStyle(color: p.textPrimary),
+                    decoration: const InputDecoration(hintText: 'e.g. Pixel 9 Pro'),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              );
+              ctrl.dispose();
+              if (saved != null && saved.isNotEmpty) {
+                ref.read(settingsViewModelProvider.notifier).setDeviceName(saved);
+              }
+            },
+          ),
           SettingsRow(
             icon: Icons.lan_outlined,
             title: 'Connect by IP Address',
@@ -117,6 +155,7 @@ class ConnectedPcsScreen extends ConsumerWidget {
                     'Clears pinned PC identity key and saved pair token.',
                 onTap: () async {
                   await vm.resetAll();
+                  ref.read(settingsViewModelProvider.notifier).resetDefaults();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
@@ -191,12 +230,19 @@ class SecuritySettingsScreen extends ConsumerWidget {
       body: ListView(
         children: [
           const SettingsSectionTitle(title: 'Connection Verification'),
-          SettingsRow.toggle(
+          SettingsRow(
             icon: Icons.verified_user_outlined,
-            title: 'Require PIN / Token Auth',
-            description: 'Enforce encrypted Protocol v2 identity verification',
-            value: state.requireAuth,
-            onChanged: vm.toggleRequireAuth,
+            iconColor: p.success,
+            title: 'Protocol v2 Auth Enforced',
+            description: 'X25519 key exchange + AES-256-GCM transport is always required',
+            trailing: Text(
+              'Active',
+              style: TextStyle(
+                color: p.success,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
           SettingsRow.toggle(
             icon: Icons.warning_amber_rounded,
@@ -492,9 +538,7 @@ class AdvancedSettingsScreen extends ConsumerWidget {
                 );
                 if (ok == true) {
                   await ref.read(networkServiceProvider.notifier).resetAll();
-                  await ref
-                      .read(settingsViewModelProvider.notifier)
-                      .setPairingPin('', ref.read(networkServiceProvider.notifier));
+                  ref.read(settingsViewModelProvider.notifier).resetDefaults();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(

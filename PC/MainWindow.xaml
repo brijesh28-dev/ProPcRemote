@@ -668,40 +668,118 @@
                         <TextBlock Text="Activity Log"
                                    Foreground="{DynamicResource IsoTextPrimary}"
                                    FontSize="24" FontWeight="Bold"/>
-                        <TextBlock x:Name="LogCountText" Text="0 events recorded"
+                        <TextBlock x:Name="LogCountText" Text="0 events recorded · Auto-saved"
                                    Foreground="{DynamicResource IsoTextMuted}"
                                    FontSize="12" Margin="0,2,0,0"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="ExportLogBtn" Style="{StaticResource IsoSecondaryButton}"
-                                Margin="0,0,8,0" Click="ExportLog_Click" Content="Export .txt"/>
+                        <Button x:Name="ExportLogBtn" Style="{StaticResource IsoPrimaryButton}"
+                                Margin="0,0,8,0" Click="ExportLog_Click" Content="Save Filtered…"/>
+                        <Button x:Name="OpenLogsFolderBtn" Style="{StaticResource IsoSecondaryButton}"
+                                Margin="0,0,8,0" Click="OpenLogsFolder_Click" Content="Logs Folder"/>
                         <Button x:Name="CopyLogBtn" Style="{StaticResource IsoSecondaryButton}"
-                                Margin="0,0,8,0" Click="CopyLog_Click" Content="Copy Log"/>
+                                Margin="0,0,8,0" Click="CopyLog_Click" Content="Copy"/>
                         <Button Style="{StaticResource IsoSecondaryButton}"
-                                Click="ClearLog_Click" Content="Clear Log"/>
+                                Click="ClearLog_Click" Content="Clear"/>
                     </StackPanel>
                 </Grid>
 
                 <!-- Log Filter & Search Bar -->
-                <Grid Grid.Row="1" Margin="0,0,0,12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="FilterAllBtn" Style="{StaticResource IsoPrimaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="ALL" Click="LogFilter_Click" Content="All"/>
-                        <Button x:Name="FilterAuthBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="AUTH" Click="LogFilter_Click" Content="Auth"/>
-                        <Button x:Name="FilterCmdBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="CMD" Click="LogFilter_Click" Content="Commands"/>
-                        <Button x:Name="FilterSecBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,12,0" Tag="SEC" Click="LogFilter_Click" Content="Security"/>
-                    </StackPanel>
-                    <TextBox Grid.Column="1" x:Name="LogSearchBox"
-                             Background="{DynamicResource IsoInset}"
-                             Foreground="{DynamicResource IsoTextPrimary}"
-                             BorderBrush="{DynamicResource IsoCardBorder}"
-                             BorderThickness="1" Padding="10,6"
-                             FontSize="12"
-                             TextChanged="LogSearchBox_TextChanged"/>
-                </Grid>
+                <StackPanel Grid.Row="1" Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="FilterAllBtn" Style="{StaticResource IsoPrimaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="ALL" Click="LogFilter_Click" Content="All"/>
+                            <Button x:Name="FilterAuthBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="AUTH" Click="LogFilter_Click" Content="Auth"/>
+                            <Button x:Name="FilterCmdBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,6,0" Tag="CMD" Click="LogFilter_Click" Content="Commands"/>
+                            <Button x:Name="FilterSecBtn" Style="{StaticResource IsoSecondaryButton}" Padding="10,5" Margin="0,0,12,0" Tag="SEC" Click="LogFilter_Click" Content="Security"/>
+                        </StackPanel>
+                        <Grid Grid.Column="1" Margin="0,0,8,0">
+                            <TextBox x:Name="LogSearchBox"
+                                     Background="{DynamicResource IsoInset}"
+                                     Foreground="{DynamicResource IsoTextPrimary}"
+                                     CaretBrush="{DynamicResource IsoTextPrimary}"
+                                     BorderBrush="{DynamicResource IsoCardBorder}"
+                                     BorderThickness="1" Padding="10,6"
+                                     FontSize="12"
+                                     TextChanged="LogSearchBox_TextChanged"/>
+                            <TextBlock x:Name="LogSearchPlaceholder"
+                                       Text="Search logs…"
+                                       Foreground="{DynamicResource IsoTextMuted}"
+                                       FontSize="12" Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False"/>
+                        </Grid>
+                        <Button Grid.Column="2" Style="{StaticResource IsoSecondaryButton}"
+                                Padding="10,5" Click="ResetLogFilters_Click" Content="Reset"/>
+                    </Grid>
+
+                    <!-- Date, Time Range, and Session Filters -->
+                    <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,4">
+                            <TextBlock Text="Date" Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="LogDateFilter"
+                                      Style="{StaticResource IsoComboBox}"
+                                      Width="150"
+                                      SelectionChanged="LogDateFilter_SelectionChanged"/>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,4">
+                            <TextBlock Text="Time" Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Grid>
+                                <TextBox x:Name="LogFromTimeBox"
+                                         Width="64"
+                                         Background="{DynamicResource IsoInset}"
+                                         Foreground="{DynamicResource IsoTextPrimary}"
+                                         CaretBrush="{DynamicResource IsoTextPrimary}"
+                                         BorderBrush="{DynamicResource IsoCardBorder}"
+                                         BorderThickness="1" Padding="8,5"
+                                         FontFamily="Cascadia Code, Consolas" FontSize="11"
+                                         ToolTip="Start time (HH:mm or HH:mm:ss)"
+                                         TextChanged="LogTimeFilter_TextChanged"/>
+                                <TextBlock x:Name="LogFromTimePlaceholder"
+                                           Text="HH:mm" Foreground="{DynamicResource IsoTextMuted}"
+                                           FontFamily="Cascadia Code, Consolas" FontSize="11"
+                                           Margin="9,0,0,0" VerticalAlignment="Center"
+                                           IsHitTestVisible="False"/>
+                            </Grid>
+                            <TextBlock Text="–" Foreground="{DynamicResource IsoTextMuted}"
+                                       FontSize="12" VerticalAlignment="Center" Margin="6,0"/>
+                            <Grid>
+                                <TextBox x:Name="LogToTimeBox"
+                                         Width="64"
+                                         Background="{DynamicResource IsoInset}"
+                                         Foreground="{DynamicResource IsoTextPrimary}"
+                                         CaretBrush="{DynamicResource IsoTextPrimary}"
+                                         BorderBrush="{DynamicResource IsoCardBorder}"
+                                         BorderThickness="1" Padding="8,5"
+                                         FontFamily="Cascadia Code, Consolas" FontSize="11"
+                                         ToolTip="End time (HH:mm or HH:mm:ss)"
+                                         TextChanged="LogTimeFilter_TextChanged"/>
+                                <TextBlock x:Name="LogToTimePlaceholder"
+                                           Text="HH:mm" Foreground="{DynamicResource IsoTextMuted}"
+                                           FontFamily="Cascadia Code, Consolas" FontSize="11"
+                                           Margin="9,0,0,0" VerticalAlignment="Center"
+                                           IsHitTestVisible="False"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
+                            <TextBlock Text="Session" Foreground="{DynamicResource IsoTextSecondary}"
+                                       FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="LogSessionFilter"
+                                      Style="{StaticResource IsoComboBox}"
+                                      MinWidth="195" MaxWidth="260"
+                                      SelectionChanged="LogSessionFilter_SelectionChanged"/>
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
 
                 <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="10">
                     <Border Background="{DynamicResource IsoInset}"

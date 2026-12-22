@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../settings_viewmodel.dart';
 
 class DiagnosticsScreen extends ConsumerWidget {
   const DiagnosticsScreen({super.key});
@@ -17,6 +18,9 @@ class DiagnosticsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final net = ref.watch(networkServiceProvider);
+    final devMode = ref.watch(
+      settingsViewModelProvider.select((s) => s.developerMode),
+    );
     final t = net.telemetry;
 
     return Scaffold(
@@ -34,7 +38,7 @@ class DiagnosticsScreen extends ConsumerWidget {
             tooltip: 'Copy log',
             onPressed: () {
               Clipboard.setData(
-                ClipboardData(text: net.diagnosticsLog.join('\n')),
+                ClipboardData(text: net.diagnosticsLog.reversed.join('\n')),
               );
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Diagnostics log copied.')),
@@ -75,6 +79,7 @@ class DiagnosticsScreen extends ConsumerWidget {
                 _row(p, 'Pinned PC Key', _fingerprint(net.trustedPcPubB64)),
                 _row(p, 'Pair Token Cached', net.hasPairToken ? 'Yes (Zero-PIN enabled)' : 'No'),
                 _row(p, 'Safe Mode (PC)', (t?.safeMode ?? false) ? 'Active' : 'Standard'),
+                _row(p, 'Verbose Logging', devMode ? 'Enabled' : 'Standard'),
                 _row(p, 'Packets (TX / RX)', '${net.txPacketCount} / ${net.rxPacketCount}'),
               ],
             ),

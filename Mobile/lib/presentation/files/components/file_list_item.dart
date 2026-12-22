@@ -3,7 +3,7 @@ import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
 class FileListItem extends StatelessWidget {
-  final MockFile file;
+  final RemoteFileEntry file;
   final bool isSelected;
   final bool isMultiSelect;
   final VoidCallback onTap;

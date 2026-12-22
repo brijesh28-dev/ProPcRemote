@@ -25,13 +25,11 @@ class DashboardScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DashboardHeader(pcName: state.pcName),
-              ConnectionCard(
+              DashboardHeader(
                 pcName: state.pcName,
-                connectionType: state.connectionType,
-                connectionQuality: state.connectionQuality,
-                latencyMs: state.latencyMs,
+                isConnected: state.isConnected,
               ),
+              const ConnectionCard(),
               const SizedBox(height: 20),
               const QuickActionsSection(),
               const SizedBox(height: 20),

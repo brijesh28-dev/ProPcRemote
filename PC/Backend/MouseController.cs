@@ -1,6 +1,8 @@
 using System;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace ProPcRemote
 {
@@ -41,6 +43,8 @@ namespace ProPcRemote
         private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
         private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
         private const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+        public static int InputStructSize => Marshal.SizeOf(typeof(INPUT));
 
         private static void SendMouseInput(int dx, int dy, uint flags, uint data = 0)
         {
@@ -89,5 +93,26 @@ namespace ProPcRemote
         }
 
         public static void Scroll(int delta) => SendMouseInput(0, 0, MOUSEEVENTF_WHEEL, (uint)delta);
+
+        /// <summary>
+        /// Returns cursor position normalized [0..1] across SystemInformation.VirtualScreen.
+        /// </summary>
+        public static (double X, double Y) GetNormalizedCursorPosition()
+        {
+            try
+            {
+                Point pos = Cursor.Position;
+                Rectangle bounds = SystemInformation.VirtualScreen;
+                if (bounds.Width <= 0 || bounds.Height <= 0)
+                    return (0.5, 0.5);
+                double nx = Math.Clamp((double)(pos.X - bounds.Left) / bounds.Width, 0.0, 1.0);
+                double ny = Math.Clamp((double)(pos.Y - bounds.Top) / bounds.Height, 0.0, 1.0);
+                return (Math.Round(nx, 3), Math.Round(ny, 3));
+            }
+            catch
+            {
+                return (0.5, 0.5);
+            }
+        }
     }
 }

@@ -22,9 +22,24 @@ class Welcome2Challenge {
   });
 }
 
+class Welcome3Challenge {
+  final String pcIdentityPubB64;
+  final String pcEphemeralPubB64;
+  final String serverNonceB64;
+  final String serverCaps;
+
+  const Welcome3Challenge({
+    required this.pcIdentityPubB64,
+    required this.pcEphemeralPubB64,
+    required this.serverNonceB64,
+    required this.serverCaps,
+  });
+}
+
 class ProtocolV2Codec {
   static const int maxPreAuthLineBytes = 64 * 1024;
   static const int maxPostAuthLineBytes = 16 * 1024 * 1024;
+  static const String defaultClientCapsV3 = 'v3,bin3,wol,clip';
 
   static Welcome2Challenge? parseWelcome2(String line) {
     if (!line.startsWith('WELCOME2:')) return null;
@@ -42,6 +57,23 @@ class ProtocolV2Codec {
     );
   }
 
+  static Welcome3Challenge? parseWelcome3(String line) {
+    if (!line.startsWith('WELCOME3:')) return null;
+    final parts = line.substring(9).split(':');
+    if (parts.length < 3 ||
+        parts[0].isEmpty ||
+        parts[1].isEmpty ||
+        parts[2].isEmpty) {
+      return null;
+    }
+    return Welcome3Challenge(
+      pcIdentityPubB64: parts[0],
+      pcEphemeralPubB64: parts[1],
+      serverNonceB64: parts[2],
+      serverCaps: parts.length >= 4 ? parts[3].trim() : 'v3,bin3',
+    );
+  }
+
   static String buildAuthTranscript({
     required String deviceId,
     required String mobileIdPubB64,
@@ -52,6 +84,21 @@ class ProtocolV2Codec {
     required String clientNonceB64,
   }) {
     return '$deviceId|$mobileIdPubB64|$pcIdPubB64|$pcEphPubB64|$mobileEphPubB64|$serverNonceB64|$clientNonceB64';
+  }
+
+  static String buildAuthTranscriptV3({
+    required String negotiatedCaps,
+    required String authMode,
+    required String deviceId,
+    required String deviceName,
+    required String pcIdPubB64,
+    required String mobileIdPubB64,
+    required String pcEphPubB64,
+    required String mobileEphPubB64,
+    required String serverNonceB64,
+    required String clientNonceB64,
+  }) {
+    return 'ProPcRemote-v3|3|$negotiatedCaps|$authMode|$deviceId|$deviceName|$pcIdPubB64|$mobileIdPubB64|$pcEphPubB64|$mobileEphPubB64|$serverNonceB64|$clientNonceB64';
   }
 
   static String sanitizeDeviceName(String raw) {
@@ -82,6 +129,20 @@ class ProtocolV2Codec {
   }) {
     final safeName = sanitizeDeviceName(deviceName);
     return 'AUTH2:$deviceId:$safeName:$mobileIdPubB64:$mobileEphPubB64:$clientNonceB64:${authMode.wireCode}:$proofB64\n';
+  }
+
+  static String formatAuth3({
+    required String deviceId,
+    required String deviceName,
+    required String mobileIdPubB64,
+    required String mobileEphPubB64,
+    required String clientNonceB64,
+    required AuthMode authMode,
+    required String proofB64,
+    String caps = defaultClientCapsV3,
+  }) {
+    final safeName = sanitizeDeviceName(deviceName);
+    return 'AUTH3:$deviceId:$safeName:$mobileIdPubB64:$mobileEphPubB64:$clientNonceB64:${authMode.wireCode}:$proofB64:$caps\n';
   }
 }
 

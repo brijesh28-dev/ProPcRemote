@@ -3,7 +3,7 @@ import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
 class FileActionSheet extends StatelessWidget {
-  final MockFile file;
+  final RemoteFileEntry file;
   final bool isPhoneFile;
   final VoidCallback onOpen;
   final VoidCallback? onDownload;
@@ -87,7 +87,9 @@ class FileActionSheet extends StatelessWidget {
 
           _buildOption(
             context,
-            file.type == FileType.folder ? 'Open Folder' : 'Open on PC',
+            isPhoneFile
+                ? 'Open on Phone'
+                : (file.type == FileType.folder ? 'Open Folder' : 'Open on PC'),
             Icons.open_in_new_rounded,
             () {
               Navigator.pop(context);

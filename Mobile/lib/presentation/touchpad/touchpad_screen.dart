@@ -9,6 +9,7 @@ import 'components/integrated_trackpad.dart';
 import 'components/touchpad_utility_strip.dart';
 import 'components/keyboard_panel.dart';
 import 'components/modifier_bar.dart';
+import 'components/presentation_panel.dart';
 import 'components/quick_shortcut_strip.dart';
 
 class TouchpadScreen extends ConsumerWidget {
@@ -40,6 +41,11 @@ class TouchpadScreen extends ConsumerWidget {
                 TouchpadMode.touchpad => _buildTrackpadMode(context, state, vm),
                 TouchpadMode.keyboard => _buildKeyboardMode(context, state, vm),
                 TouchpadMode.hybrid => _buildSplitMode(context, state, vm),
+                TouchpadMode.present => PresentationPanel(
+                    onSendRaw: vm.sendShortcut,
+                    onPointerMove: vm.onPanUpdate,
+                    hapticFeedback: state.hapticFeedback,
+                  ),
               },
             ),
             const SizedBox(height: 8),
@@ -69,6 +75,8 @@ class TouchpadScreen extends ConsumerWidget {
           child: IntegratedTrackpad(
             cursorX: state.cursorX,
             cursorY: state.cursorY,
+            onPointerStart: vm.onPointerStart,
+            onPointerEnd: vm.onPointerEnd,
             onPanUpdate: vm.onPanUpdate,
             onTwoFingerScroll: vm.onTwoFingerScroll,
             onTap: vm.onTap,
@@ -150,6 +158,8 @@ class TouchpadScreen extends ConsumerWidget {
           child: IntegratedTrackpad(
             cursorX: state.cursorX,
             cursorY: state.cursorY,
+            onPointerStart: vm.onPointerStart,
+            onPointerEnd: vm.onPointerEnd,
             onPanUpdate: vm.onPanUpdate,
             onTwoFingerScroll: vm.onTwoFingerScroll,
             onTap: vm.onTap,

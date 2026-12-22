@@ -1,22 +1,22 @@
 {
   "protocolVersion": 3,
   "hkdfInfo": "ProPcRemote-v3",
-  "notes": "Placeholder deterministic vector inputs for cross-language C#/Dart verification. Populate expectedHex outputs using a reviewed reference implementation (Noise/HKDF-SHA256) before enabling Protocol v3.",
   "vectors": [
     {
-      "name": "transcript_and_hkdf_smoke",
-      "version": 3,
-      "negotiatedCaps": "binframe,pake,resume",
-      "authMode": "2",
-      "deviceId": "phone-vector-001",
-      "deviceName": "Vector Phone",
-      "pcIdPubB64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-      "mobIdPubB64": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
-      "pcEphPubB64": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
-      "mobEphPubB64": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
-      "srvNonceB64": "AQIDBAUGBwgJCgsMDQ4PEA==",
-      "mobNonceB64": "EBESExQVFhcYGRobHB0eHw==",
-      "expectedTranscript": "ProPcRemote-v3|3|binframe,pake,resume|2|phone-vector-001|Vector Phone|AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=|AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=|AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=|BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=|AQIDBAUGBwgJCgsMDQ4PEA==|EBESExQVFhcYGRobHB0eHw=="
+      "name": "noise_static_ephemeral_hkdf_and_sas",
+      "pcStaticPrivHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "mobStaticPrivHex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "pcEphPrivHex": "3333333333333333333333333333333333333333333333333333333333333333",
+      "mobEphPrivHex": "4444444444444444444444444444444444444444444444444444444444444444",
+      "pcStaticPubB64": "e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxM=",
+      "mobStaticPubB64": "D6poTtKIZ7l/Smot7l34zpdOdrcBjj8iocTPJnhXDyA=",
+      "pcEphPubB64": "ew1H2TQn+DERYHgcfHM/2J+IlwrvSQ2KoO4ZpMuKGxQ=",
+      "mobEphPubB64": "/y7kVgHsG2cxDHeQQEWFrmlzMe7hwfjPJBlzHB//Pms=",
+      "saltHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "transcript": "v3-transcript",
+      "secretUtf8": "123456",
+      "expectedSas": "411333",
+      "expectedC2sProofHex": "1b30b0ff3f094d54e315b804ada29df00dbf5e2edec2b9b2f2b9e513a8911183"
     }
   ]
 }

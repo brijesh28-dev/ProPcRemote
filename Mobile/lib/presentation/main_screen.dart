@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/app_providers.dart';
+import '../core/services/network_service.dart';
 import '../core/theme/app_colors.dart';
 import 'controls/system_controls_screen.dart';
 import 'dashboard/dashboard_screen.dart';
@@ -33,6 +35,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     FileBrowserScreen(),
   ];
 
+  static const MethodChannel _shareChannel = MethodChannel('com.propc.remote/share');
   bool _isLocked = false;
   bool _authenticating = false;
 
@@ -45,7 +48,43 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         setState(() => _isLocked = true);
         unawaited(_promptUnlock());
       }
+      unawaited(_checkPendingAndroidShare());
     });
+  }
+
+  Future<void> _checkPendingAndroidShare() async {
+    try {
+      final raw = await _shareChannel.invokeMapMethod<String, String>('consumePendingShare');
+      if (!mounted || raw == null) return;
+      final net = ref.read(networkServiceProvider);
+      if (!net.isConnected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Connect to your PC to deliver shared item')),
+        );
+        return;
+      }
+      final kind = raw['type'];
+      if (kind == 'text') {
+        final text = (raw['text'] ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+        if (text.isNotEmpty) {
+          final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('SET:CLIPBOARD:$text');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(rsp == 'OK' ? 'Shared text sent to PC clipboard' : 'Clipboard send failed')),
+            );
+          }
+        }
+      } else if (kind == 'file') {
+        final uri = raw['uri'] ?? '';
+        final fileName = raw['fileName'] ?? 'shared_file';
+        if (uri.isNotEmpty) {
+          ref.read(mainTabProvider.notifier).setTab(3);
+          unawaited(ref.read(filesViewModelProvider.notifier).uploadLocalFileToPc(uri, fileName));
+        }
+      }
+    } catch (_) {
+      // Share channel is Android-only; ignore MissingPluginException in tests/iOS.
+    }
   }
 
   @override
@@ -59,10 +98,11 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     if (state == AppLifecycleState.paused &&
         ref.read(settingsViewModelProvider).biometricEnabled) {
       setState(() => _isLocked = true);
-    } else if (state == AppLifecycleState.resumed &&
-        _isLocked &&
-        !_authenticating) {
-      unawaited(_promptUnlock());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_isLocked && !_authenticating) {
+        unawaited(_promptUnlock());
+      }
+      unawaited(_checkPendingAndroidShare());
     }
   }
 
@@ -88,6 +128,30 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       filesViewModelProvider.select((s) => s.hasActiveTransfers),
     );
     final p = context.palette;
+
+    ref.listen<NetworkState>(networkServiceProvider, (prev, next) {
+      if (prev == null || !mounted) return;
+      if (next.isConnected &&
+          next.statusMessage != null &&
+          next.statusMessage != prev.statusMessage) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(next.statusMessage!)),
+        );
+      }
+      final settings = ref.read(settingsViewModelProvider);
+      if (!settings.connectionAlerts) return;
+      if (!prev.isConnected && next.isConnected) {
+        if (settings.hapticFeedback) HapticFeedback.mediumImpact();
+        final label = next.connectedHost ?? next.connectedIp ?? 'PC';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Connected to $label')),
+        );
+      } else if (prev.isConnected && !next.isConnected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Disconnected from PC')),
+        );
+      }
+    });
 
     if (_isLocked) {
       return Scaffold(

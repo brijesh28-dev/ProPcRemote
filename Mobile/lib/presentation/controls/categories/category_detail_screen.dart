@@ -85,11 +85,15 @@ class CategoryDetailScreen extends ConsumerWidget {
                 onBrightnessChanged: vm.setBrightness,
                 onBrightnessChangeEnd: vm.commitBrightness,
                 onDisplayChanged: vm.selectDisplay,
+                onRefreshDisplays: vm.refreshDisplays,
                 onTurnOffDisplay: vm.turnOffDisplay,
               ),
               const SizedBox(height: 24),
-            ] else if (category.id == 'apps' || category.id == 'processes') ...[
-              const ApplicationsSection(),
+            ] else if (category.id == 'apps') ...[
+              const ApplicationsSection(showAllProcesses: false),
+              const SizedBox(height: 24),
+            ] else if (category.id == 'processes') ...[
+              const ApplicationsSection(showAllProcesses: true),
               const SizedBox(height: 24),
             ] else if (category.id == 'network') ...[
               TogglesSection(
@@ -141,7 +145,7 @@ class CategoryDetailScreen extends ConsumerWidget {
   Widget _buildCommandRow(
     BuildContext context,
     WidgetRef ref,
-    MockCommand cmd,
+    ControlCommand cmd,
     ControlsViewModel vm,
   ) {
     final p = context.palette;

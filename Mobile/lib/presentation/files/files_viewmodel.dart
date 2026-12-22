@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:math' as math;
-import 'package:cryptography/cryptography.dart' as crypto_pkg;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
+import '../../core/protocol/remote_result.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/network_service.dart';
+import '../../data/repositories/pc_file_repository.dart';
+import '../../data/repositories/phone_file_repository.dart';
+import '../../data/repositories/transfer_queue_service.dart';
 import '../settings/settings_viewmodel.dart';
+
+export '../../data/repositories/phone_file_repository.dart' show computeFileSha256Hex;
 
 enum FilesTab { pc, phone, transfers }
 enum FileType { folder, image, video, audio, document, archive, code, executable, unknown }
@@ -28,7 +30,7 @@ enum TransferState {
 }
 
 @immutable
-class MockFile {
+class RemoteFileEntry {
   final String id;
   final String name;
   final FileType type;
@@ -36,9 +38,10 @@ class MockFile {
   final int sizeBytes;
   final String modified;
   final String path;
+  final String? displayPath;
   final bool isFavorite;
 
-  const MockFile({
+  const RemoteFileEntry({
     required this.id,
     required this.name,
     required this.type,
@@ -46,11 +49,12 @@ class MockFile {
     this.sizeBytes = 0,
     required this.modified,
     required this.path,
+    this.displayPath,
     this.isFavorite = false,
   });
 
-  MockFile copyWith({String? name, String? path, bool? isFavorite}) {
-    return MockFile(
+  RemoteFileEntry copyWith({String? name, String? path, String? displayPath, bool? isFavorite}) {
+    return RemoteFileEntry(
       id: path ?? id,
       name: name ?? this.name,
       type: type,
@@ -58,24 +62,25 @@ class MockFile {
       sizeBytes: sizeBytes,
       modified: modified,
       path: path ?? this.path,
+      displayPath: displayPath ?? this.displayPath,
       isFavorite: isFavorite ?? this.isFavorite,
     );
   }
 }
 
 @immutable
-class MockDrive {
+class DriveVolume {
   final String letter;
   final String name;
   final String totalCapacity;
   final String freeCapacity;
   final double usagePercent;
 
-  const MockDrive(this.letter, this.name, this.totalCapacity, this.freeCapacity, this.usagePercent);
+  const DriveVolume(this.letter, this.name, this.totalCapacity, this.freeCapacity, this.usagePercent);
 }
 
 @immutable
-class MockTransfer {
+class FileTransferItem {
   final String id;
   final String fileName;
   final bool isUpload;
@@ -92,9 +97,11 @@ class MockTransfer {
   final String? expectedSha256;
   final String? offerId;
   final String? savedPath;
+  final String? savedDisplayPath;
+  final String? partialPath;
   final String? errorMessage;
 
-  const MockTransfer({
+  const FileTransferItem({
     required this.id,
     required this.fileName,
     required this.isUpload,
@@ -111,10 +118,52 @@ class MockTransfer {
     this.expectedSha256,
     this.offerId,
     this.savedPath,
+    this.savedDisplayPath,
+    this.partialPath,
     this.errorMessage,
   });
 
-  MockTransfer copyWith({
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'fileName': fileName,
+        'isUpload': isUpload,
+        'totalSize': totalSize,
+        'totalBytes': totalBytes,
+        'progress': progress,
+        'sourcePath': sourcePath,
+        'expectedSha256': expectedSha256,
+        'offerId': offerId,
+        'partialPath': partialPath,
+        'state': state.name,
+      };
+
+  static FileTransferItem? fromJson(Map<String, dynamic> json) {
+    final id = json['id'] as String?;
+    final fileName = json['fileName'] as String?;
+    if (id == null || fileName == null) return null;
+    final stateName = json['state'] as String? ?? 'failed';
+    final parsedState = TransferState.values.where((s) => s.name == stateName).firstOrNull ??
+        TransferState.failed;
+    return FileTransferItem(
+      id: id,
+      fileName: fileName,
+      isUpload: json['isUpload'] as bool? ?? false,
+      totalSize: json['totalSize'] as String? ?? '--',
+      totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
+      speed: 'Interrupted — tap Retry',
+      state: parsedState == TransferState.transferring || parsedState == TransferState.verifying
+          ? TransferState.failed
+          : parsedState,
+      sourcePath: json['sourcePath'] as String?,
+      expectedSha256: json['expectedSha256'] as String?,
+      offerId: json['offerId'] as String?,
+      partialPath: json['partialPath'] as String?,
+      errorMessage: 'Interrupted',
+    );
+  }
+
+  FileTransferItem copyWith({
     double? progress,
     String? speed,
     double? bytesPerSec,
@@ -123,10 +172,13 @@ class MockTransfer {
     TransferState? state,
     bool? checksumVerified,
     String? savedPath,
+    String? savedDisplayPath,
+    String? partialPath,
+    bool clearPartialPath = false,
     String? errorMessage,
     bool clearErrorMessage = false,
   }) {
-    return MockTransfer(
+    return FileTransferItem(
       id: id,
       fileName: fileName,
       isUpload: isUpload,
@@ -143,6 +195,8 @@ class MockTransfer {
       expectedSha256: expectedSha256,
       offerId: offerId,
       savedPath: savedPath ?? this.savedPath,
+      savedDisplayPath: savedDisplayPath ?? this.savedDisplayPath,
+      partialPath: clearPartialPath ? null : (partialPath ?? this.partialPath),
       errorMessage: clearErrorMessage ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -160,14 +214,14 @@ class FilesState {
   final bool isLoadingFolder;
   final Set<String> selectedFileIds;
   final List<String> breadcrumbs;
-  final List<MockDrive> drives;
+  final List<DriveVolume> drives;
   final List<PcQuickFolder> quickFolders;
   final String? pcInboxPath;
-  final List<MockFile> currentFolderFiles;
-  final List<MockFile> phoneFiles;
-  final List<MockFile> recentFiles;
+  final List<RemoteFileEntry> currentFolderFiles;
+  final List<RemoteFileEntry> phoneFiles;
+  final List<RemoteFileEntry> recentFiles;
   final Set<String> favoritePaths;
-  final List<MockTransfer> transfers;
+  final List<FileTransferItem> transfers;
 
   const FilesState({
     required this.currentTab,
@@ -190,7 +244,7 @@ class FilesState {
     required this.transfers,
   });
 
-  List<MockFile> get filteredFiles {
+  List<RemoteFileEntry> get filteredFiles {
     final source = currentTab == FilesTab.phone ? phoneFiles : currentFolderFiles;
     final q = searchQuery.trim().toLowerCase();
 
@@ -261,7 +315,6 @@ class FilesState {
       );
 
   String get liveSpeedLabel => formatSpeed(activeSpeedBytesPerSec);
-
   String get maxSpeedLabel => formatSpeed(maxAchievedSpeedBytesPerSec);
 
   static String formatSpeed(double bytesPerSec) {
@@ -286,14 +339,14 @@ class FilesState {
     bool? isLoadingFolder,
     Set<String>? selectedFileIds,
     List<String>? breadcrumbs,
-    List<MockDrive>? drives,
+    List<DriveVolume>? drives,
     List<PcQuickFolder>? quickFolders,
     String? pcInboxPath,
-    List<MockFile>? currentFolderFiles,
-    List<MockFile>? phoneFiles,
-    List<MockFile>? recentFiles,
+    List<RemoteFileEntry>? currentFolderFiles,
+    List<RemoteFileEntry>? phoneFiles,
+    List<RemoteFileEntry>? recentFiles,
     Set<String>? favoritePaths,
-    List<MockTransfer>? transfers,
+    List<FileTransferItem>? transfers,
   }) {
     return FilesState(
       currentTab: currentTab ?? this.currentTab,
@@ -318,28 +371,46 @@ class FilesState {
   }
 }
 
+/// Thin ViewModel managing file browser & transfer UI state, delegating I/O
+/// to [PcFileRepository], [PhoneFileRepository], and [TransferQueueService].
 class FilesViewModel extends Notifier<FilesState> {
   static const _favPrefKey = 'files_favorite_paths';
-  static const int _chunkSize = 1024 * 1024;
-  static const int _pipelineDepth = 4;
+  static const _resumablePrefKey = 'files_resumable_transfers';
+
+  PhoneFileRepository? _phoneRepoInstance;
+  PhoneFileRepository get _phoneRepo =>
+      _phoneRepoInstance ??= PhoneFileRepository(
+        publicDownloadsPort: ref.read(publicDownloadsPortProvider),
+      );
+  TransferQueueService? _transferEngineInstance;
+  TransferQueueService get _transferEngine =>
+      _transferEngineInstance ??= TransferQueueService(phoneRepo: _phoneRepo);
 
   final Set<String> _cancelledTransfers = {};
   final Set<String> _pausedTransfers = {};
   final Map<String, IncomingFileOffer> _pendingOffers = {};
   StreamSubscription<IncomingFileOffer>? _offerSub;
   StreamSubscription<String>? _cancelOfferSub;
-  Directory? _downloadsDirOverride;
+  List<String> _lastPcBreadcrumbs = const ['PC'];
+
+  PcFileRepository get _pcRepo => PcFileRepository(
+        sendQuery: ref.read(networkServiceProvider.notifier).sendQuery,
+      );
 
   @visibleForTesting
-  void setDownloadsDirOverrideForTest(Directory dir) =>
-      _downloadsDirOverride = dir;
+  void setDownloadsDirOverrideForTest(Object dirOrPath) =>
+      _phoneRepo.setDownloadsDirOverride(dirOrPath);
 
   @visibleForTesting
-  void seedTransfersForTest(List<MockTransfer> list) =>
+  void setStagingDirOverrideForTest(Object dirOrPath) =>
+      _phoneRepo.setStagingDirOverride(dirOrPath);
+
+  @visibleForTesting
+  void seedTransfersForTest(List<FileTransferItem> list) =>
       state = state.copyWith(transfers: list);
 
   @visibleForTesting
-  void seedFilesForTest(List<MockFile> files) =>
+  void seedFilesForTest(List<RemoteFileEntry> files) =>
       state = state.copyWith(currentFolderFiles: files);
 
   @override
@@ -367,12 +438,15 @@ class FilesViewModel extends Notifier<FilesState> {
       }
       if (next.isConnected && connectionChanged) {
         unawaited(_loadPcQuickAndInbox());
+        if (ref.read(settingsViewModelProvider).autoResumeTransfers) {
+          unawaited(_autoResumeInterruptedTransfers());
+        }
       }
       if (next.telemetry != null && next.telemetry!.drives.isNotEmpty) {
         final newDrives = next.telemetry!.drives
-            .map((d) => MockDrive(
+            .map((d) => DriveVolume(
                   d.letter,
-                  'Local Disk',
+                  d.label,
                   '${d.totalGb.toStringAsFixed(1)} GB',
                   '${d.freeGb.toStringAsFixed(1)} GB free',
                   d.usedPercent,
@@ -384,17 +458,18 @@ class FilesViewModel extends Notifier<FilesState> {
 
     final prefs = ref.read(sharedPreferencesProvider);
     final favs = prefs.getStringList(_favPrefKey)?.toSet() ?? <String>{};
+    final restoredTransfers = _readPersistedTransfers(prefs);
     final netState = ref.read(networkServiceProvider);
     final initialDrives = netState.telemetry?.drives
-            .map((d) => MockDrive(
+            .map((d) => DriveVolume(
                   d.letter,
-                  'Local Disk',
+                  d.label,
                   '${d.totalGb.toStringAsFixed(1)} GB',
                   '${d.freeGb.toStringAsFixed(1)} GB free',
                   d.usedPercent,
                 ))
             .toList(growable: false) ??
-        const <MockDrive>[];
+        const <DriveVolume>[];
 
     unawaited(_loadPhoneDownloads());
     if (netState.isConnected) {
@@ -412,42 +487,84 @@ class FilesViewModel extends Notifier<FilesState> {
       drives: initialDrives,
       currentFolderFiles: const [],
       favoritePaths: favs,
-      transfers: const [],
+      transfers: restoredTransfers,
     );
+  }
+
+  List<FileTransferItem> _readPersistedTransfers(dynamic prefs) {
+    try {
+      final raw = prefs.getString(_resumablePrefKey) as String?;
+      if (raw == null || raw.isEmpty) return const [];
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(FileTransferItem.fromJson)
+          .whereType<FileTransferItem>()
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _persistResumableTransfers() {
+    if (!ref.mounted) return;
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (!ref.read(settingsViewModelProvider).autoResumeTransfers) {
+      unawaited(prefs.remove(_resumablePrefKey));
+      return;
+    }
+    final keep = state.transfers
+        .where((t) =>
+            t.state == TransferState.failed ||
+            t.state == TransferState.paused ||
+            t.state == TransferState.transferring)
+        .map((t) => t.toJson())
+        .toList(growable: false);
+    if (keep.isEmpty) {
+      unawaited(prefs.remove(_resumablePrefKey));
+    } else {
+      unawaited(prefs.setString(_resumablePrefKey, jsonEncode(keep)));
+    }
+  }
+
+  Future<void> _autoResumeInterruptedTransfers() async {
+    final interrupted = state.transfers
+        .where((t) =>
+            t.state == TransferState.failed &&
+            t.sourcePath != null &&
+            (t.partialPath != null || t.isUpload))
+        .toList(growable: false);
+    for (final item in interrupted) {
+      if (!ref.mounted || !state.isConnected) break;
+      await retryTransfer(item.id);
+    }
   }
 
   Future<void> _loadPcQuickAndInbox() async {
     try {
-      final net = ref.read(networkServiceProvider.notifier);
-      final inboxRsp = await net.sendQuery('FILE:INBOX');
-      final quickRsp = await net.sendQuery('FILE:QUICK');
+      final inboxRes = await _pcRepo.fetchInboxPath();
+      final quickList = await _pcRepo.fetchQuickFolders();
       if (!ref.mounted) return;
 
-      var quickList = const <PcQuickFolder>[];
-      if (quickRsp != null && quickRsp.trim().startsWith('[')) {
-        final raw = jsonDecode(quickRsp) as List<dynamic>;
-        quickList = raw
-            .whereType<Map<String, dynamic>>()
-            .map(PcQuickFolder.fromJson)
-            .where((q) => q.path.isNotEmpty)
-            .toList(growable: false);
-      }
-
       state = state.copyWith(
-        pcInboxPath:
-            (inboxRsp != null && inboxRsp.isNotEmpty) ? inboxRsp.trim() : null,
+        pcInboxPath: inboxRes is RemoteSuccess<String> ? inboxRes.value : null,
         quickFolders: quickList,
       );
     } catch (_) {}
   }
 
   void setTab(FilesTab tab) {
+    final targetCrumbs = switch (tab) {
+      FilesTab.pc => _lastPcBreadcrumbs,
+      FilesTab.phone => const ['Phone'],
+      FilesTab.transfers => state.breadcrumbs,
+    };
     state = state.copyWith(
       currentTab: tab,
-      breadcrumbs: tab == FilesTab.pc
-          ? const ['PC']
-          : (tab == FilesTab.phone ? const ['Phone'] : state.breadcrumbs),
-      currentFolderFiles: tab == FilesTab.pc ? const [] : state.currentFolderFiles,
+      breadcrumbs: targetCrumbs,
+      currentFolderFiles: (tab == FilesTab.pc && targetCrumbs.length <= 1)
+          ? const []
+          : state.currentFolderFiles,
       isMultiSelect: false,
       selectedFileIds: const {},
       searchQuery: '',
@@ -455,7 +572,11 @@ class FilesViewModel extends Notifier<FilesState> {
     if (tab == FilesTab.phone) {
       unawaited(_loadPhoneDownloads());
     } else if (tab == FilesTab.pc && state.isConnected) {
-      unawaited(_loadPcQuickAndInbox());
+      if (targetCrumbs.length > 1) {
+        unawaited(_loadPcDirectory(targetCrumbs));
+      } else {
+        unawaited(_loadPcQuickAndInbox());
+      }
     }
   }
 
@@ -476,22 +597,25 @@ class FilesViewModel extends Notifier<FilesState> {
   void setFilterKind(FileFilterKind kind) => state = state.copyWith(filterKind: kind);
 
   String? get currentPcDirectoryPath {
-    if (state.breadcrumbs.length <= 1) return null;
-    final segments = state.breadcrumbs.sublist(1);
+    final crumbs = state.breadcrumbs.firstOrNull == 'PC'
+        ? state.breadcrumbs
+        : (state.currentTab == FilesTab.transfers ? _lastPcBreadcrumbs : const ['PC']);
+    if (crumbs.length <= 1) return null;
+    final segments = crumbs.sublist(1);
     return segments.length == 1 ? '${segments.first}\\' : segments.join('\\');
   }
 
-  // ── Navigation ─────────────────────────────────────────────────────────────
-
   void openDrive(String letter) {
     final normalized = letter.endsWith(':') ? letter : '$letter:';
+    final crumbs = ['PC', normalized];
+    _lastPcBreadcrumbs = crumbs;
     state = state.copyWith(
       currentTab: FilesTab.pc,
-      breadcrumbs: ['PC', normalized],
+      breadcrumbs: crumbs,
       isMultiSelect: false,
       selectedFileIds: const {},
     );
-    unawaited(_loadPcDirectory(['PC', normalized]));
+    unawaited(_loadPcDirectory(crumbs));
   }
 
   void openQuickFolder(PcQuickFolder folder) {
@@ -500,6 +624,7 @@ class FilesViewModel extends Notifier<FilesState> {
     final segments = cleaned.split('\\').where((s) => s.isNotEmpty).toList();
     if (segments.isEmpty) return;
     final crumbs = ['PC', ...segments];
+    _lastPcBreadcrumbs = crumbs;
     state = state.copyWith(
       currentTab: FilesTab.pc,
       breadcrumbs: crumbs,
@@ -511,6 +636,7 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void openFolder(String folderName) {
     final nextCrumbs = [...state.breadcrumbs, folderName];
+    _lastPcBreadcrumbs = nextCrumbs;
     state = state.copyWith(
       breadcrumbs: nextCrumbs,
       isMultiSelect: false,
@@ -521,6 +647,7 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void navigateToBreadcrumb(int index) {
     if (index <= 0) {
+      _lastPcBreadcrumbs = const ['PC'];
       state = state.copyWith(
         breadcrumbs: const ['PC'],
         currentFolderFiles: const [],
@@ -530,6 +657,7 @@ class FilesViewModel extends Notifier<FilesState> {
       return;
     }
     final nextCrumbs = state.breadcrumbs.sublist(0, index + 1);
+    _lastPcBreadcrumbs = nextCrumbs;
     state = state.copyWith(
       breadcrumbs: nextCrumbs,
       isMultiSelect: false,
@@ -550,96 +678,57 @@ class FilesViewModel extends Notifier<FilesState> {
     final pcPath = segments.length == 1 ? '${segments.first}\\' : segments.join('\\');
     state = state.copyWith(isLoadingFolder: true);
 
-    try {
-      final jsonStr = await ref
-          .read(networkServiceProvider.notifier)
-          .sendQuery('FILE:LIST:$pcPath');
-      if (!ref.mounted) return;
-      if (jsonStr == null || jsonStr.isEmpty || jsonStr == '[]') {
-        state = state.copyWith(currentFolderFiles: const [], isLoadingFolder: false);
-        return;
-      }
-
-      final decoded = jsonDecode(jsonStr) as List<dynamic>;
-      final files = decoded.whereType<Map<String, dynamic>>().map((item) {
-        final name = item['name'] as String? ?? 'Unknown';
-        final typeStr = item['type'] as String? ?? 'file';
-        final sizeBytes = (item['sizeBytes'] as num?)?.toInt() ?? 0;
-        final modified = item['modified'] as String? ?? '';
-        final fullPath = item['path'] as String? ?? '$pcPath\\$name';
-        final fileType = typeStr == 'folder' ? FileType.folder : inferFileType(name);
-        return MockFile(
-          id: fullPath,
-          name: name,
-          type: fileType,
-          size: typeStr == 'folder' ? '--' : formatBytes(sizeBytes),
-          sizeBytes: sizeBytes,
-          modified: modified,
-          path: fullPath,
-          isFavorite: state.favoritePaths.contains(fullPath),
-        );
-      }).toList(growable: false);
-
-      state = state.copyWith(currentFolderFiles: files, isLoadingFolder: false);
-    } catch (_) {
+    final res = await _pcRepo.listDirectory(pcPath, favoritePaths: state.favoritePaths);
+    if (!ref.mounted) return;
+    if (res is RemoteSuccess<List<RemoteFileDto>>) {
+      final entries = res.value
+          .map((d) => RemoteFileEntry(
+                id: d.path,
+                name: d.name,
+                type: d.isFolder ? FileType.folder : inferFileType(d.name),
+                size: d.isFolder ? '--' : formatBytes(d.sizeBytes),
+                sizeBytes: d.sizeBytes,
+                modified: d.modified,
+                path: d.path,
+                isFavorite: d.isFavorite,
+              ))
+          .toList(growable: false);
+      state = state.copyWith(currentFolderFiles: entries, isLoadingFolder: false);
+    } else {
       state = state.copyWith(isLoadingFolder: false);
     }
   }
 
-  Future<Directory> _resolveLocalDownloadsDir() async {
-    if (_downloadsDirOverride != null) return _downloadsDirOverride!;
-    try {
-      final dl = await getDownloadsDirectory();
-      if (dl != null) {
-        final sub = Directory('${dl.path}/ProPcRemote');
-        await sub.create(recursive: true);
-        return sub;
-      }
-    } catch (_) {}
-    final docs = await getApplicationDocumentsDirectory();
-    final sub = Directory('${docs.path}/ProPcRemote');
-    await sub.create(recursive: true);
-    return sub;
-  }
-
-  Future<File> _uniqueLocalFile(Directory dir, String fileName) async {
-    final base = File('${dir.path}/$fileName');
-    if (!await base.exists()) return base;
-    final dot = fileName.lastIndexOf('.');
-    final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
-    final ext = dot > 0 ? fileName.substring(dot) : '';
-    for (int i = 1; i < 1000; i++) {
-      final candidate = File('${dir.path}/$stem ($i)$ext');
-      if (!await candidate.exists()) return candidate;
-    }
-    return base;
-  }
-
   Future<void> _loadPhoneDownloads() async {
     try {
-      final dir = await _resolveLocalDownloadsDir();
-      final entities = await dir.list().toList();
-      final files = <MockFile>[];
-      for (final e in entities) {
-        if (e is File) {
-          final stat = await e.stat();
-          final name = e.uri.pathSegments.isNotEmpty ? e.uri.pathSegments.last : e.path;
-          files.add(MockFile(
-            id: e.path,
-            name: name,
-            type: inferFileType(name),
-            size: formatBytes(stat.size),
-            sizeBytes: stat.size,
-            modified: stat.modified.toString().substring(0, 16),
-            path: e.path,
-          ));
-        }
-      }
-      if (ref.mounted) {
-        state = state.copyWith(phoneFiles: files);
-      }
+      final list = await _phoneRepo.listDownloads();
+      if (!ref.mounted) return;
+      final entries = list
+          .map((d) => RemoteFileEntry(
+                id: d.path,
+                name: d.name,
+                type: inferFileType(d.name),
+                size: formatBytes(d.sizeBytes),
+                sizeBytes: d.sizeBytes,
+                modified: d.modified,
+                path: d.path,
+                displayPath: d.displayPath,
+              ))
+          .toList(growable: false);
+      state = state.copyWith(phoneFiles: entries);
     } catch (_) {}
   }
+
+  Future<bool> localFileExists(String path) => _phoneRepo.fileExists(path);
+  Future<int> localFileLength(String path) => _phoneRepo.fileLength(path);
+  Future<Uint8List> readLocalFileBytes(String path) => _phoneRepo.readBytes(path);
+  Future<String> readLocalFileText(String path) => _phoneRepo.readText(path);
+
+  Future<bool> openLocalFileWithSystem(String path) =>
+      ref.read(localFileOpenerProvider).openFile(path);
+
+  Future<bool> openPublicDownloadsFolder() =>
+      _phoneRepo.openPublicDownloadsFolder();
 
   static FileType inferFileType(String name) {
     final lower = name.toLowerCase();
@@ -659,8 +748,6 @@ class FilesViewModel extends Notifier<FilesState> {
     if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
-
-  // ── Actions ────────────────────────────────────────────────────────────────
 
   void toggleMultiSelect(String fileId) {
     final newSelected = Set<String>.from(state.selectedFileIds);
@@ -688,50 +775,55 @@ class FilesViewModel extends Notifier<FilesState> {
     }
   }
 
-  Future<void> deleteSelected() async {
+  Future<String?> deleteSelected() async {
     if (state.currentTab == FilesTab.phone) {
-      for (final p in state.selectedFileIds) {
-        try {
-          final f = File(p);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
-      }
+      await _phoneRepo.deleteFiles(state.selectedFileIds);
       cancelSelection();
       unawaited(_loadPhoneDownloads());
-      return;
+      return null;
     }
 
-    final net = ref.read(networkServiceProvider.notifier);
     final toDelete = state.currentFolderFiles
         .where((f) => state.selectedFileIds.contains(f.id))
         .toList();
+    final deletedIds = <String>{};
+    String? firstError;
     for (final f in toDelete) {
-      await net.sendQuery('FILE:DELETE:${f.path}');
+      final res = await _pcRepo.deleteFile(f.path);
+      if (res is RemoteSuccess<void>) {
+        deletedIds.add(f.id);
+      } else {
+        firstError ??= res.failureOrNull?.wireCode ?? 'Delete failed';
+      }
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted) return firstError;
     final remaining = state.currentFolderFiles
-        .where((f) => !state.selectedFileIds.contains(f.id))
+        .where((f) => !deletedIds.contains(f.id))
         .toList(growable: false);
     state = state.copyWith(
       currentFolderFiles: remaining,
       isMultiSelect: false,
       selectedFileIds: const {},
     );
+    return firstError;
   }
 
   Future<bool> renameFile(String id, String newName) async {
     final cleanName = newName.trim();
-    if (cleanName.isEmpty) return false;
+    if (cleanName.isEmpty ||
+        cleanName.contains('\\') ||
+        cleanName.contains('/') ||
+        cleanName.contains('|')) {
+      return false;
+    }
     final idx = state.currentFolderFiles.indexWhere((e) => e.id == id);
     if (idx < 0) return false;
     final f = state.currentFolderFiles[idx];
     final dir = f.path.contains('\\') ? f.path.substring(0, f.path.lastIndexOf('\\')) : f.path;
     final newPath = '$dir\\$cleanName';
 
-    final rsp = await ref
-        .read(networkServiceProvider.notifier)
-        .sendQuery('FILE:RENAME:${f.path}|$newPath');
-    if (rsp == 'OK' && ref.mounted) {
+    final res = await _pcRepo.renameFile(f.path, newPath);
+    if (res is RemoteSuccess<void> && ref.mounted) {
       final updated = state.currentFolderFiles
           .map((file) => file.id == id ? file.copyWith(name: cleanName, path: newPath) : file)
           .toList(growable: false);
@@ -746,9 +838,9 @@ class FilesViewModel extends Notifier<FilesState> {
     final base = currentPcDirectoryPath;
     if (cleanName.isEmpty || base == null) return false;
     final joined = base.endsWith('\\') ? '$base$cleanName' : '$base\\$cleanName';
-    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('FILE:MKDIR:$joined');
-    if (rsp == 'OK' && ref.mounted) {
-      final newFolder = MockFile(
+    final res = await _pcRepo.createFolder(joined);
+    if (res is RemoteSuccess<void> && ref.mounted) {
+      final newFolder = RemoteFileEntry(
         id: joined,
         name: cleanName,
         type: FileType.folder,
@@ -762,13 +854,18 @@ class FilesViewModel extends Notifier<FilesState> {
     return false;
   }
 
-  void openFile(String fileId) {
+  Future<String?> openFile(String fileId) async {
     final f = state.currentFolderFiles.where((e) => e.id == fileId).firstOrNull;
-    if (f == null) return;
-    ref.read(networkServiceProvider.notifier).sendRaw('FILE:OPEN:${f.path}');
+    if (f == null) return 'File not found';
+    final res = await _pcRepo.openFile(f.path);
+    if (!ref.mounted) return null;
+    if (res is RemoteFailureResult<void>) {
+      return res.failure.wireCode;
+    }
     state = state.copyWith(
       recentFiles: [f, ...state.recentFiles.where((r) => r.id != f.id)].take(8).toList(),
     );
+    return null;
   }
 
   void toggleFavorite(String id) {
@@ -782,8 +879,6 @@ class FilesViewModel extends Notifier<FilesState> {
     state = state.copyWith(currentFolderFiles: updated, favoritePaths: nextFavs);
   }
 
-  // ── PC -> Mobile Push Offer Lifecycle ─────────────────────────────────────
-
   void _onIncomingFileOffer(IncomingFileOffer offer) {
     _pendingOffers[offer.id] = offer;
     final autoReceive = ref.read(settingsViewModelProvider).autoReceivePcFiles;
@@ -791,7 +886,7 @@ class FilesViewModel extends Notifier<FilesState> {
     if (autoReceive) {
       unawaited(acceptIncomingOffer(offer.id));
     } else {
-      final card = MockTransfer(
+      final card = FileTransferItem(
         id: offer.id,
         fileName: offer.fileName,
         isUpload: false,
@@ -815,7 +910,7 @@ class FilesViewModel extends Notifier<FilesState> {
     final net = ref.read(networkServiceProvider.notifier);
     unawaited(net.sendQuery('FILE:TRANSFER_ACK:${offer.id}|ACCEPTED|0|0|0'));
 
-    final file = MockFile(
+    final file = RemoteFileEntry(
       id: offer.pcPath,
       name: offer.fileName,
       type: inferFileType(offer.fileName),
@@ -834,16 +929,9 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void declineIncomingOffer(String offerId) {
     _pendingOffers.remove(offerId);
-    _updateTransfer(
-      offerId,
-      speed: 'Declined',
-      bytesPerSec: 0,
-      state: TransferState.declined,
-    );
+    _updateTransfer(offerId, speed: 'Declined', bytesPerSec: 0, state: TransferState.declined);
     unawaited(
-      ref
-          .read(networkServiceProvider.notifier)
-          .sendQuery('FILE:TRANSFER_ACK:$offerId|DECLINED|0|0|0'),
+      ref.read(networkServiceProvider.notifier).sendQuery('FILE:TRANSFER_ACK:$offerId|DECLINED|0|0|0'),
     );
   }
 
@@ -857,16 +945,21 @@ class FilesViewModel extends Notifier<FilesState> {
             t.state == TransferState.paused)
         .toList(growable: false);
     state = state.copyWith(transfers: remaining);
+    _persistResumableTransfers();
   }
 
   Future<void> retryTransfer(String id) async {
     final target = state.transfers.where((t) => t.id == id).firstOrNull;
     if (target == null || target.sourcePath == null) return;
     if (target.isUpload) {
-      await uploadLocalFileToPc(File(target.sourcePath!), target.fileName);
+      await uploadLocalFileToPc(
+        target.sourcePath!,
+        target.fileName,
+        transferIdOverride: target.id,
+      );
     } else {
       await downloadPcFile(
-        MockFile(
+        RemoteFileEntry(
           id: target.sourcePath!,
           name: target.fileName,
           type: inferFileType(target.fileName),
@@ -875,13 +968,13 @@ class FilesViewModel extends Notifier<FilesState> {
           modified: 'Now',
           path: target.sourcePath!,
         ),
+        transferIdOverride: target.id,
         expectedSha256: target.expectedSha256,
         offerId: target.offerId,
+        resumePartialPath: target.partialPath,
       );
     }
   }
-
-  // ── Pipelined Chunked Transfer Engine (PC <-> Phone + SHA-256) ────────────
 
   Future<bool> _waitWhilePausedOrCheckCancelled(String id) async {
     if (_cancelledTransfers.remove(id)) return true;
@@ -892,35 +985,66 @@ class FilesViewModel extends Notifier<FilesState> {
     return false;
   }
 
-  Future<String> _computeLocalFileSha256Hex(File file) async {
-    final bytes = await file.readAsBytes();
-    final digest = await crypto_pkg.Sha256().hash(bytes);
-    return digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  void _applyEngineUpdate(
+    String id, {
+    double? progress,
+    String? speed,
+    double? bytesPerSec,
+    double? peakBytesPerSec,
+    bool? checksumVerified,
+    String? partialPath,
+    bool clearPartialPath = false,
+    String? savedPath,
+    String? savedDisplayPath,
+    String? errorMessage,
+    String? terminalState,
+  }) {
+    if (!ref.mounted) return;
+    TransferState? nextState;
+    String? resolvedSpeed = speed;
+    if (terminalState != null) {
+      if (terminalState == 'failed') {
+        nextState = TransferState.failed;
+      } else if (terminalState == 'cancelled') {
+        nextState = TransferState.cancelled;
+      } else if (terminalState == 'verifying') {
+        nextState = TransferState.verifying;
+      } else if (terminalState.startsWith('completed:')) {
+        nextState = TransferState.completed;
+        final avgBps = double.tryParse(terminalState.substring(10)) ?? 0;
+        resolvedSpeed = 'Avg ${FilesState.formatSpeed(avgBps)}';
+      }
+    } else if (bytesPerSec != null && bytesPerSec > 0 && resolvedSpeed == null) {
+      resolvedSpeed = FilesState.formatSpeed(bytesPerSec);
+    }
+
+    _updateTransfer(
+      id,
+      progress: progress,
+      speed: resolvedSpeed,
+      bytesPerSec: bytesPerSec,
+      peakBytesPerSec: peakBytesPerSec,
+      peakSpeed: peakBytesPerSec != null ? FilesState.formatSpeed(peakBytesPerSec) : null,
+      state: nextState,
+      checksumVerified: checksumVerified,
+      partialPath: partialPath,
+      clearPartialPath: clearPartialPath,
+      savedPath: savedPath,
+      savedDisplayPath: savedDisplayPath,
+      errorMessage: errorMessage,
+    );
+    if (nextState != null) _persistResumableTransfers();
   }
 
   Future<String?> downloadPcFile(
-    MockFile file, {
+    RemoteFileEntry file, {
     String? transferIdOverride,
     String? expectedSha256,
     String? offerId,
+    String? resumePartialPath,
   }) async {
     final id = transferIdOverride ??
         'dl_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
-    final total = file.sizeBytes;
-    final initial = MockTransfer(
-      id: id,
-      fileName: file.name,
-      isUpload: false,
-      totalSize: file.size,
-      totalBytes: total,
-      progress: 0.0,
-      speed: 'Starting…',
-      state: TransferState.transferring,
-      sourcePath: file.path,
-      expectedSha256: expectedSha256,
-      offerId: offerId,
-    );
-
     final existingIdx = state.transfers.indexWhere((t) => t.id == id);
     if (existingIdx >= 0) {
       _updateTransfer(
@@ -929,412 +1053,167 @@ class FilesViewModel extends Notifier<FilesState> {
         speed: 'Starting…',
         bytesPerSec: 0,
         state: TransferState.transferring,
+        partialPath: resumePartialPath,
         clearErrorMessage: true,
       );
     } else {
-      state = state.copyWith(transfers: [initial, ...state.transfers]);
+      state = state.copyWith(transfers: [
+        FileTransferItem(
+          id: id,
+          fileName: file.name,
+          isUpload: false,
+          totalSize: file.size,
+          totalBytes: file.sizeBytes,
+          progress: 0.0,
+          speed: 'Starting…',
+          state: TransferState.transferring,
+          sourcePath: file.path,
+          expectedSha256: expectedSha256,
+          offerId: offerId,
+          partialPath: resumePartialPath,
+        ),
+        ...state.transfers,
+      ]);
     }
 
-    try {
-      final dir = await _resolveLocalDownloadsDir();
-      final outFile = await _uniqueLocalFile(dir, file.name);
-      final sink = outFile.openWrite();
-      final net = ref.read(networkServiceProvider.notifier);
-      final meter = _SpeedMeter();
-      var transferredBytes = 0;
-
-      if (total == 0) {
-        final b64 = await net.sendQuery(
-          'FILE:GET:${file.path}',
-          timeout: const Duration(seconds: 20),
-        );
-        if (b64 != null && b64.isNotEmpty) {
-          final raw = base64Decode(b64);
-          sink.add(raw);
-          transferredBytes = raw.length;
-          meter.record(raw.length);
-        }
-      } else {
-        final chunkCount = (total + _chunkSize - 1) ~/ _chunkSize;
-        final readyChunks = <int, Uint8List>{};
-        var nextDispatchIdx = 0;
-        var nextWriteIdx = 0;
-        var failed = false;
-        var cancelled = false;
-        String? failureMsg;
-
-        Future<void> worker() async {
-          while (!failed && !cancelled) {
-            if (await _waitWhilePausedOrCheckCancelled(id)) {
-              cancelled = true;
-              return;
-            }
-            if (nextDispatchIdx >= chunkCount) return;
-            final idx = nextDispatchIdx++;
-            final offset = idx * _chunkSize;
-            final len = math.min(_chunkSize, total - offset);
-
-            final b64 = await net.sendQuery(
-              'FILE:GETCHUNK:${file.path}|$offset|$len',
-              timeout: const Duration(seconds: 20),
-            );
-            if (b64 == null || b64.isEmpty) {
-              failed = true;
-              failureMsg ??= 'Chunk $idx read failed';
-              return;
-            }
-
-            final bytes = base64Decode(b64);
-            if (bytes.isEmpty) {
-              failed = true;
-              failureMsg ??= 'Empty chunk $idx received';
-              return;
-            }
-
-            readyChunks[idx] = bytes;
-            transferredBytes += bytes.length;
-            final sample = meter.record(bytes.length);
-
-            while (readyChunks.containsKey(nextWriteIdx)) {
-              sink.add(readyChunks.remove(nextWriteIdx)!);
-              nextWriteIdx++;
-            }
-
-            _updateTransfer(
-              id,
-              progress: (transferredBytes / total).clamp(0.0, 1.0),
-              speed: FilesState.formatSpeed(sample.liveBps),
-              bytesPerSec: sample.liveBps,
-              peakBytesPerSec: sample.peakBps,
-              peakSpeed: FilesState.formatSpeed(sample.peakBps),
-            );
-          }
-        }
-
-        final workers = List.generate(
-          math.min(_pipelineDepth, chunkCount),
-          (_) => worker(),
-        );
-        await Future.wait(workers);
-
-        if (cancelled) {
-          await sink.close();
-          if (await outFile.exists()) await outFile.delete();
-          _updateTransfer(
-            id,
-            speed: 'Cancelled',
-            bytesPerSec: 0,
-            state: TransferState.cancelled,
-          );
-          if (offerId != null) {
-            unawaited(net.sendQuery('FILE:TRANSFER_ACK:$offerId|CANCELLED|0|0|0'));
-          }
-          return null;
-        }
-        if (failed) {
-          await sink.close();
-          if (await outFile.exists()) await outFile.delete();
-          _updateTransfer(
-            id,
-            bytesPerSec: 0,
-            state: TransferState.failed,
-            errorMessage: failureMsg ?? 'Download failed',
-          );
-          if (offerId != null) {
-            unawaited(net.sendQuery('FILE:TRANSFER_ACK:$offerId|FAILED|0|0|0'));
-          }
-          return null;
-        }
-      }
-
-      await sink.flush();
-      await sink.close();
-
-      // End-to-end SHA-256 verification
-      var verified = false;
-      final expectedHex = (expectedSha256 != null && expectedSha256.length == 64)
-          ? expectedSha256.toLowerCase()
-          : (await net.sendQuery('FILE:HASH:${file.path}'))?.trim().toLowerCase();
-
-      if (expectedHex != null && expectedHex.length == 64) {
-        _updateTransfer(id, speed: 'Verifying SHA-256…', state: TransferState.verifying);
-        final actualHex = await _computeLocalFileSha256Hex(outFile);
-        if (actualHex != expectedHex) {
-          if (await outFile.exists()) await outFile.delete();
-          _updateTransfer(
-            id,
-            bytesPerSec: 0,
-            state: TransferState.failed,
-            errorMessage: 'SHA-256 checksum mismatch',
-          );
-          if (offerId != null) {
-            unawaited(net.sendQuery('FILE:TRANSFER_ACK:$offerId|FAILED|0|0|0'));
-          }
-          return null;
-        }
-        verified = true;
-      }
-
-      final finalStats = meter.finish(math.max(transferredBytes, total));
-      _updateTransfer(
+    final net = ref.read(networkServiceProvider.notifier);
+    final autoResume = ref.read(settingsViewModelProvider).autoResumeTransfers;
+    final saved = await _transferEngine.runDownload(
+      transferId: id,
+      remotePath: file.path,
+      fileName: file.name,
+      totalBytes: file.sizeBytes,
+      autoResume: autoResume,
+      expectedSha256: expectedSha256,
+      offerId: offerId,
+      resumePartialPath: resumePartialPath,
+      sendQuery: net.sendQuery,
+      waitWhilePausedOrCheckCancelled: _waitWhilePausedOrCheckCancelled,
+      onProgress: ({
+        double? progress,
+        String? speed,
+        double? bytesPerSec,
+        double? peakBytesPerSec,
+        bool? checksumVerified,
+        String? partialPath,
+        bool clearPartialPath = false,
+        String? savedPath,
+        String? savedDisplayPath,
+        String? errorMessage,
+        String? terminalState,
+      }) =>
+          _applyEngineUpdate(
         id,
-        progress: 1.0,
-        speed: 'Avg ${FilesState.formatSpeed(finalStats.avgBps)}',
-        bytesPerSec: 0,
-        peakBytesPerSec: finalStats.peakBps,
-        peakSpeed: FilesState.formatSpeed(finalStats.peakBps),
-        checksumVerified: verified,
-        state: TransferState.completed,
-        savedPath: outFile.path,
-      );
-      if (offerId != null) {
-        unawaited(
-          net.sendQuery(
-            'FILE:TRANSFER_ACK:$offerId|COMPLETED|${math.max(transferredBytes, total)}|${finalStats.avgBps.toStringAsFixed(0)}|${finalStats.peakBps.toStringAsFixed(0)}',
-          ),
-        );
-      }
-      unawaited(_loadPhoneDownloads());
-      return outFile.path;
-    } catch (e) {
-      _updateTransfer(
-        id,
-        bytesPerSec: 0,
-        state: TransferState.failed,
-        errorMessage: '$e',
-      );
-      if (offerId != null) {
-        unawaited(
-          ref
-              .read(networkServiceProvider.notifier)
-              .sendQuery('FILE:TRANSFER_ACK:$offerId|FAILED|0|0|0'),
-        );
-      }
-      return null;
-    }
+        progress: progress,
+        speed: speed,
+        bytesPerSec: bytesPerSec,
+        peakBytesPerSec: peakBytesPerSec,
+        checksumVerified: checksumVerified,
+        partialPath: partialPath,
+        clearPartialPath: clearPartialPath,
+        savedPath: savedPath,
+        savedDisplayPath: savedDisplayPath,
+        errorMessage: errorMessage,
+        terminalState: terminalState,
+      ),
+    );
+    if (saved != null) unawaited(_loadPhoneDownloads());
+    return saved;
   }
 
-  Future<bool> uploadLocalFileToPc(File localFile, String fileName) async {
-    final net = ref.read(networkServiceProvider.notifier);
+  Future<bool> uploadLocalFileToPc(
+    Object localFileOrPath,
+    String fileName, {
+    String? transferIdOverride,
+  }) async {
+    final localPath = PhoneFileRepository.resolvePath(localFileOrPath);
     var targetDir = currentPcDirectoryPath ?? state.pcInboxPath;
     if (targetDir == null || targetDir.isEmpty) {
-      final inboxRsp = await net.sendQuery('FILE:INBOX');
-      if (inboxRsp != null && inboxRsp.trim().isNotEmpty) {
-        targetDir = inboxRsp.trim();
+      final inboxRes = await _pcRepo.fetchInboxPath();
+      if (inboxRes is RemoteSuccess<String>) {
+        targetDir = inboxRes.value;
         state = state.copyWith(pcInboxPath: targetDir);
       }
     }
     if (targetDir == null || targetDir.isEmpty) return false;
 
     final destPath = targetDir.endsWith('\\') ? '$targetDir$fileName' : '$targetDir\\$fileName';
-    final total = await localFile.length();
-    final id = 'ul_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
+    final total = await _phoneRepo.fileLength(localPath);
+    final id = transferIdOverride ??
+        'ul_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
 
-    final initial = MockTransfer(
-      id: id,
-      fileName: fileName,
-      isUpload: true,
-      totalSize: formatBytes(total),
-      totalBytes: total,
-      progress: 0.0,
-      speed: 'Hashing & Starting…',
-      state: TransferState.transferring,
-      sourcePath: localFile.path,
-    );
-    state = state.copyWith(transfers: [initial, ...state.transfers]);
-
-    try {
-      final localShaHex = await _computeLocalFileSha256Hex(localFile);
-      final raf = await localFile.open(mode: FileMode.read);
-      final meter = _SpeedMeter();
-      var uploadedBytes = 0;
-
-      Future<Uint8List> readSlice(int offset, int len) async {
-        await raf.setPosition(offset);
-        return await raf.read(len);
-      }
-
-      if (total == 0) {
-        final rsp = await net.sendQuery(
-          'FILE:PUTCHUNK:$destPath|0|1|',
-          timeout: const Duration(seconds: 20),
-        );
-        await raf.close();
-        if (rsp != 'OK') {
-          _updateTransfer(
-            id,
-            bytesPerSec: 0,
-            state: TransferState.failed,
-            errorMessage: rsp ?? 'Upload failed',
-          );
-          return false;
-        }
-      } else {
-        final chunkCount = (total + _chunkSize - 1) ~/ _chunkSize;
-        var resumeStartIdx = 0;
-
-        if (ref.read(settingsViewModelProvider).autoResumeTransfers && chunkCount > 1) {
-          final partRsp = await net.sendQuery('FILE:PARTSIZE:$destPath');
-          final partBytes = int.tryParse(partRsp?.trim() ?? '0') ?? 0;
-          if (partBytes >= _chunkSize && partBytes < total) {
-            resumeStartIdx = partBytes ~/ _chunkSize;
-            uploadedBytes = resumeStartIdx * _chunkSize;
-          }
-        }
-
-        if (resumeStartIdx == 0) {
-          final firstLen = math.min(_chunkSize, total);
-          final firstBytes = await readSlice(0, firstLen);
-          final firstRsp = await net.sendQuery(
-            'FILE:PUTCHUNK:$destPath|0|0|${base64Encode(firstBytes)}',
-            timeout: const Duration(seconds: 20),
-          );
-          if (firstRsp != 'OK') {
-            await raf.close();
-            _updateTransfer(
-              id,
-              bytesPerSec: 0,
-              state: TransferState.failed,
-              errorMessage: firstRsp ?? 'Upload failed',
-            );
-            return false;
-          }
-          uploadedBytes += firstBytes.length;
-          final firstSample = meter.record(firstBytes.length);
-          _updateTransfer(
-            id,
-            progress: (uploadedBytes / total).clamp(0.0, 1.0),
-            speed: FilesState.formatSpeed(firstSample.liveBps),
-            bytesPerSec: firstSample.liveBps,
-            peakBytesPerSec: firstSample.peakBps,
-            peakSpeed: FilesState.formatSpeed(firstSample.peakBps),
-          );
-          resumeStartIdx = 1;
-        }
-
-        if (resumeStartIdx < chunkCount) {
-          var nextIdx = resumeStartIdx;
-          var failed = false;
-          var cancelled = false;
-          String? errMsg;
-          Future<Uint8List> readQueue = Future.value(Uint8List(0));
-
-          Future<Uint8List> readQueued(int off, int len) {
-            final next = readQueue.then((_) => readSlice(off, len));
-            readQueue = next;
-            return next;
-          }
-
-          Future<void> worker() async {
-            while (!failed && !cancelled) {
-              if (await _waitWhilePausedOrCheckCancelled(id)) {
-                cancelled = true;
-                return;
-              }
-              if (nextIdx >= chunkCount) return;
-              final idx = nextIdx++;
-              final off = idx * _chunkSize;
-              final len = math.min(_chunkSize, total - off);
-              final bytes = await readQueued(off, len);
-              final rsp = await net.sendQuery(
-                'FILE:PUTCHUNK:$destPath|$off|0|${base64Encode(bytes)}',
-                timeout: const Duration(seconds: 20),
-              );
-              if (rsp != 'OK') {
-                failed = true;
-                errMsg ??= rsp ?? 'Chunk $idx upload failed';
-                return;
-              }
-              uploadedBytes += bytes.length;
-              final sample = meter.record(bytes.length);
-              _updateTransfer(
-                id,
-                progress: (uploadedBytes / total).clamp(0.0, 1.0),
-                speed: FilesState.formatSpeed(sample.liveBps),
-                bytesPerSec: sample.liveBps,
-                peakBytesPerSec: sample.peakBps,
-                peakSpeed: FilesState.formatSpeed(sample.peakBps),
-              );
-            }
-          }
-
-          final remainingChunks = chunkCount - resumeStartIdx;
-          final workers = List.generate(
-            math.min(_pipelineDepth, remainingChunks),
-            (_) => worker(),
-          );
-          await Future.wait(workers);
-
-          if (cancelled) {
-            await raf.close();
-            _updateTransfer(
-              id,
-              speed: 'Cancelled',
-              bytesPerSec: 0,
-              state: TransferState.cancelled,
-            );
-            return false;
-          }
-          if (failed) {
-            await raf.close();
-            _updateTransfer(
-              id,
-              bytesPerSec: 0,
-              state: TransferState.failed,
-              errorMessage: errMsg ?? 'Upload failed',
-            );
-            return false;
-          }
-        }
-
-        await raf.close();
-
-        // Commit atomically on PC with SHA-256 verification
-        _updateTransfer(id, speed: 'Verifying SHA-256…', state: TransferState.verifying);
-        final commitRsp = await net.sendQuery(
-          'FILE:PUTDONE:$destPath|$localShaHex',
-          timeout: const Duration(seconds: 20),
-        );
-        if (commitRsp != 'OK') {
-          _updateTransfer(
-            id,
-            bytesPerSec: 0,
-            state: TransferState.failed,
-            errorMessage: commitRsp ?? 'SHA-256 verification failed',
-          );
-          return false;
-        }
-      }
-
-      final finalStats = meter.finish(math.max(uploadedBytes, total));
+    final existingIdx = state.transfers.indexWhere((t) => t.id == id);
+    if (existingIdx >= 0) {
       _updateTransfer(
         id,
-        progress: 1.0,
-        speed: 'Avg ${FilesState.formatSpeed(finalStats.avgBps)}',
+        progress: 0.0,
+        speed: 'Hashing & Starting…',
         bytesPerSec: 0,
-        peakBytesPerSec: finalStats.peakBps,
-        peakSpeed: FilesState.formatSpeed(finalStats.peakBps),
-        checksumVerified: true,
-        state: TransferState.completed,
+        state: TransferState.transferring,
+        clearErrorMessage: true,
       );
-      if (state.breadcrumbs.length > 1) {
+    } else {
+      state = state.copyWith(transfers: [
+        FileTransferItem(
+          id: id,
+          fileName: fileName,
+          isUpload: true,
+          totalSize: formatBytes(total),
+          totalBytes: total,
+          progress: 0.0,
+          speed: 'Hashing & Starting…',
+          state: TransferState.transferring,
+          sourcePath: localPath,
+        ),
+        ...state.transfers,
+      ]);
+    }
+
+    final net = ref.read(networkServiceProvider.notifier);
+    final materialized = await _phoneRepo.materializeReadablePath(localPath);
+    try {
+      final ok = await _transferEngine.runUpload(
+        transferId: id,
+        localPath: materialized.path,
+        destPath: destPath,
+        totalBytes: total,
+        autoResume: ref.read(settingsViewModelProvider).autoResumeTransfers,
+        sendQuery: net.sendQuery,
+        sendBinaryPutChunk: net.supportsBin3 ? net.sendBinaryPutChunk : null,
+        waitWhilePausedOrCheckCancelled: _waitWhilePausedOrCheckCancelled,
+        onProgress: ({
+          double? progress,
+          String? speed,
+          double? bytesPerSec,
+          double? peakBytesPerSec,
+          bool? checksumVerified,
+          String? errorMessage,
+          String? terminalState,
+        }) =>
+            _applyEngineUpdate(
+          id,
+          progress: progress,
+          speed: speed,
+          bytesPerSec: bytesPerSec,
+          peakBytesPerSec: peakBytesPerSec,
+          checksumVerified: checksumVerified,
+          errorMessage: errorMessage,
+          terminalState: terminalState,
+        ),
+      );
+      if (ok && state.breadcrumbs.length > 1) {
         unawaited(_loadPcDirectory(state.breadcrumbs));
       }
-      return true;
-    } catch (e) {
-      _updateTransfer(
-        id,
-        bytesPerSec: 0,
-        state: TransferState.failed,
-        errorMessage: '$e',
-      );
-      return false;
+      return ok;
+    } finally {
+      await materialized.cleanup();
     }
   }
 
   void pauseTransfer(String id) {
     _pausedTransfers.add(id);
     _updateTransfer(id, bytesPerSec: 0, speed: 'Paused', state: TransferState.paused);
+    _persistResumableTransfers();
   }
 
   void resumeTransfer(String id) {
@@ -1346,6 +1225,7 @@ class FilesViewModel extends Notifier<FilesState> {
     _pausedTransfers.remove(id);
     _cancelledTransfers.add(id);
     _updateTransfer(id, bytesPerSec: 0, speed: 'Cancelled', state: TransferState.cancelled);
+    _persistResumableTransfers();
   }
 
   void _updateTransfer(
@@ -1358,6 +1238,9 @@ class FilesViewModel extends Notifier<FilesState> {
     TransferState? state,
     bool? checksumVerified,
     String? savedPath,
+    String? savedDisplayPath,
+    String? partialPath,
+    bool clearPartialPath = false,
     String? errorMessage,
     bool clearErrorMessage = false,
   }) {
@@ -1372,48 +1255,15 @@ class FilesViewModel extends Notifier<FilesState> {
                 state: state,
                 checksumVerified: checksumVerified,
                 savedPath: savedPath,
+                savedDisplayPath: savedDisplayPath,
+                partialPath: partialPath,
+                clearPartialPath: clearPartialPath,
                 errorMessage: errorMessage,
                 clearErrorMessage: clearErrorMessage,
               )
             : t)
         .toList(growable: false);
     this.state = this.state.copyWith(transfers: updated);
-  }
-}
-
-class _SpeedMeter {
-  final Stopwatch _totalSw = Stopwatch()..start();
-  final Stopwatch _windowSw = Stopwatch()..start();
-  int _windowBytes = 0;
-  double _emaBps = 0;
-  double _peakBps = 0;
-
-  ({double liveBps, double peakBps}) record(int addedBytes) {
-    _windowBytes += addedBytes;
-    final totalMs = math.max(1, _totalSw.elapsedMilliseconds);
-    final winMs = _windowSw.elapsedMilliseconds;
-
-    if (winMs >= 120) {
-      final instant = (_windowBytes * 1000.0) / winMs;
-      _emaBps = _emaBps == 0 ? instant : (_emaBps * 0.45 + instant * 0.55);
-      _windowBytes = 0;
-      _windowSw.reset();
-    } else if (_emaBps == 0) {
-      _emaBps = (_windowBytes * 1000.0) / totalMs;
-    }
-
-    if (_emaBps > _peakBps) {
-      _peakBps = _emaBps;
-    }
-    return (liveBps: _emaBps, peakBps: _peakBps);
-  }
-
-  ({double avgBps, double peakBps}) finish(int totalBytes) {
-    _totalSw.stop();
-    final sec = math.max(0.001, _totalSw.elapsedMilliseconds / 1000.0);
-    final avgBps = totalBytes / sec;
-    if (avgBps > _peakBps) _peakBps = avgBps;
-    return (avgBps: avgBps, peakBps: _peakBps);
   }
 }
 

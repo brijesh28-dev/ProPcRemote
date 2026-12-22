@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
@@ -5,6 +6,8 @@ import '../../../core/theme/app_colors.dart';
 class IntegratedTrackpad extends StatefulWidget {
   final double cursorX;
   final double cursorY;
+  final VoidCallback? onPointerStart;
+  final VoidCallback? onPointerEnd;
   final Function(double, double) onPanUpdate;
   final Function(double) onTwoFingerScroll;
   final VoidCallback onTap;
@@ -23,6 +26,8 @@ class IntegratedTrackpad extends StatefulWidget {
     super.key,
     required this.cursorX,
     required this.cursorY,
+    this.onPointerStart,
+    this.onPointerEnd,
     required this.onPanUpdate,
     required this.onTwoFingerScroll,
     required this.onTap,
@@ -46,10 +51,28 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
   final Map<int, Offset> _activePointers = <int, Offset>{};
   bool _isTouching = false;
   bool _movedSignificantly = false;
+  double _totalPointerTravel = 0.0;
   int _maxPointersInGesture = 0;
+  Timer? _pendingSingleTapTimer;
+  Offset? _lastSingleTapPosition;
+
+  @override
+  void dispose() {
+    _pendingSingleTapTimer?.cancel();
+    super.dispose();
+  }
 
   void _hapticClick() {
     if (widget.hapticFeedback) HapticFeedback.lightImpact();
+  }
+
+  void _flushPendingSingleTap() {
+    if (_pendingSingleTapTimer != null) {
+      _pendingSingleTapTimer!.cancel();
+      _pendingSingleTapTimer = null;
+      _lastSingleTapPosition = null;
+      widget.onTap();
+    }
   }
 
   @override
@@ -80,12 +103,15 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (event) {
+                    final wasIdle = _activePointers.isEmpty;
                     _activePointers[event.pointer] = event.localPosition;
                     if (_activePointers.length > _maxPointersInGesture) {
                       _maxPointersInGesture = _activePointers.length;
                     }
-                    if (_activePointers.length == 1) {
+                    if (wasIdle) {
                       _movedSignificantly = false;
+                      _totalPointerTravel = 0.0;
+                      widget.onPointerStart?.call();
                     }
                     setState(() => _isTouching = true);
                   },
@@ -94,12 +120,18 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                     _activePointers[event.pointer] = event.localPosition;
                     if (prev == null) return;
                     final delta = event.localPosition - prev;
-                    if (delta.distance > 1.5) {
+                    _totalPointerTravel += delta.distance;
+                    if (delta.distance > 1.5 || _totalPointerTravel > 6.0) {
                       _movedSignificantly = true;
+                      _flushPendingSingleTap();
                     }
 
-                    if (_activePointers.length >= 2 || widget.scrollMode) {
-                      // Average or primary vertical movement maps to scroll.
+                    if (_activePointers.length >= 2) {
+                      // Use only the primary active pointer so 2-finger scroll runs at 1x speed.
+                      if (event.pointer == _activePointers.keys.first && delta.dy.abs() > 0.25) {
+                        widget.onTwoFingerScroll(delta.dy);
+                      }
+                    } else if (widget.scrollMode) {
                       if (delta.dy.abs() > 0.25) {
                         widget.onTwoFingerScroll(delta.dy);
                       }
@@ -112,14 +144,36 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                     if (_activePointers.isEmpty) {
                       if (!_movedSignificantly) {
                         if (_maxPointersInGesture >= 2) {
+                          _pendingSingleTapTimer?.cancel();
+                          _pendingSingleTapTimer = null;
+                          _lastSingleTapPosition = null;
                           _hapticClick();
                           widget.onTwoFingerTap();
+                        } else if (_pendingSingleTapTimer != null &&
+                            _lastSingleTapPosition != null &&
+                            (event.localPosition - _lastSingleTapPosition!).distance <= 28.0) {
+                          _pendingSingleTapTimer!.cancel();
+                          _pendingSingleTapTimer = null;
+                          _lastSingleTapPosition = null;
+                          _hapticClick();
+                          widget.onDoubleTap();
                         } else {
-                          widget.onTap();
+                          _flushPendingSingleTap();
+                          _lastSingleTapPosition = event.localPosition;
+                          _pendingSingleTapTimer = Timer(
+                            const Duration(milliseconds: 210),
+                            () {
+                              _pendingSingleTapTimer = null;
+                              _lastSingleTapPosition = null;
+                              if (mounted) widget.onTap();
+                            },
+                          );
                         }
                       }
                       _maxPointersInGesture = 0;
                       _movedSignificantly = false;
+                      _totalPointerTravel = 0.0;
+                      widget.onPointerEnd?.call();
                       setState(() => _isTouching = false);
                     }
                   },
@@ -128,16 +182,12 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                     if (_activePointers.isEmpty) {
                       _maxPointersInGesture = 0;
                       _movedSignificantly = false;
+                      _totalPointerTravel = 0.0;
+                      widget.onPointerEnd?.call();
                       setState(() => _isTouching = false);
                     }
                   },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onDoubleTap: () {
-                      _hapticClick();
-                      widget.onDoubleTap();
-                    },
-                    child: Stack(
+                  child: Stack(
                       children: [
                         // Subtle painted grid pattern
                         Positioned.fill(
@@ -237,9 +287,8 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                                           (constraints.maxHeight - 12)
                                               .clamp(0.0, double.infinity),
                                         ),
-                                        child: AnimatedContainer(
-                                          duration:
-                                              const Duration(milliseconds: 50),
+                                        child: Container(
+                                          key: const ValueKey('trackpad_cursor_dot'),
                                           width: 12,
                                           height: 12,
                                           decoration: BoxDecoration(
@@ -265,7 +314,6 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                           ),
                       ],
                     ),
-                  ),
                 ),
               ),
 

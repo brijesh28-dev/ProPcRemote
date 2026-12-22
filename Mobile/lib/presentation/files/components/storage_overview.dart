@@ -4,13 +4,13 @@ import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
 class StorageOverview extends StatelessWidget {
-  final List<MockDrive> drives;
+  final List<DriveVolume> drives;
   final List<PcQuickFolder> quickFolders;
-  final List<MockFile> recentFiles;
+  final List<RemoteFileEntry> recentFiles;
   final bool isConnected;
   final Function(String driveLetter) onDriveTap;
   final Function(PcQuickFolder folder) onQuickFolderTap;
-  final Function(MockFile file) onRecentTap;
+  final Function(RemoteFileEntry file) onRecentTap;
   final VoidCallback? onSendFilesToInbox;
 
   const StorageOverview({

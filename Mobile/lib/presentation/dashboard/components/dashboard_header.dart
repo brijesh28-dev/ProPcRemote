@@ -4,8 +4,13 @@ import '../../settings/settings_screen.dart';
 
 class DashboardHeader extends StatelessWidget {
   final String pcName;
+  final bool isConnected;
 
-  const DashboardHeader({super.key, required this.pcName});
+  const DashboardHeader({
+    super.key,
+    required this.pcName,
+    this.isConnected = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -15,14 +20,24 @@ class DashboardHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            'Pro PC Remote',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: p.textPrimary,
-              letterSpacing: -0.4,
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Pro PC Remote',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                  letterSpacing: -0.4,
+                ),
+              ),
+              if (isConnected)
+                Text(
+                  'Linked: $pcName',
+                  style: TextStyle(fontSize: 11, color: p.textMuted),
+                ),
+            ],
           ),
           IconButton(
             tooltip: 'Settings',

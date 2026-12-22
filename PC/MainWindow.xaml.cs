@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -18,14 +19,18 @@ using ProPcRemote.Backend;
 namespace ProPcRemote
 {
     public sealed record PairedDeviceViewItem(string DeviceId, string DeviceName, string Subtitle);
+    public sealed record LogFilterChoice(string Label, string? Value)
+    {
+        public override string ToString() => Label;
+    }
 
     public partial class MainWindow : Window
     {
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool DestroyIcon(IntPtr handle);
 
-        private readonly NetworkServer _server = new();
-        private readonly List<string> _allLogs = new();
+        private readonly NetworkServer _server = new(policyStore: ThemeManager.PolicyStore);
+        private readonly ActivityLogStore _logStore = new();
         private readonly ObservableCollection<string> _visibleLogs = new();
         private readonly TextBlock[] _pinDigits;
         private readonly DispatcherTimer _localTelemetryTimer;
@@ -39,8 +44,11 @@ namespace ProPcRemote
         private bool _isClientConnected;
         private bool _isPollingLocalTelemetry;
         private bool _initializingUi = true;
+        private bool _updatingLogFilters;
         private int _activeNavIndex;
         private string _logFilter = "ALL";
+        private string? _selectedLogDate;
+        private string? _selectedLogSession;
         private Storyboard? _pulseAnim;
 
         public MainWindow()
@@ -75,6 +83,14 @@ namespace ProPcRemote
                 OnConnected(id);
                 Dispatcher.Invoke(RefreshPairedDevicesUi);
             };
+            _server.OnDeviceSessionConnected += (deviceName, ip) => Dispatcher.BeginInvoke(() =>
+            {
+                _tray?.ShowBalloonTip(
+                    2500,
+                    "Pro PC Remote",
+                    $"{deviceName} ({ip}) connected.",
+                    System.Windows.Forms.ToolTipIcon.Info);
+            });
             _server.OnClientDisconnected += OnDisconnected;
             _server.OnCommandReceived += OnCommand;
             _server.OnTelemetryReceived += UpdateTelemetry;
@@ -86,6 +102,8 @@ namespace ProPcRemote
             LoadTransferPrefsUi();
 
             SetOffline();
+            RefreshLogFilterDropdowns();
+            ApplyLogFilter();
             NavDashboard_Click(this, new RoutedEventArgs());
 
             _localTelemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -203,8 +221,9 @@ namespace ProPcRemote
                     $"A device is requesting to pair with this PC using your 6-digit PIN:\n\n" +
                     $"Device: {req.DeviceName}\n" +
                     $"IP: {req.RemoteIp}\n" +
-                    $"ID: {req.DeviceId[..Math.Min(12, req.DeviceId.Length)]}…\n\n" +
-                    $"Allow this device to control your PC?",
+                    $"ID: {req.DeviceId[..Math.Min(12, req.DeviceId.Length)]}…\n" +
+                    (string.IsNullOrEmpty(req.SasCode) ? "" : $"Security Code (confirm match on phone): {req.SasCode}\n") +
+                    $"\nAllow this device to control your PC?",
                     "Approve New Device Pairing",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
@@ -234,12 +253,14 @@ namespace ProPcRemote
             {
                 _isClientConnected = true;
                 var paired = _server.PairedDevice;
-                DeviceName.Text = paired != null && !string.IsNullOrWhiteSpace(paired.DeviceName)
+                string deviceLabel = paired != null && !string.IsNullOrWhiteSpace(paired.DeviceName)
                     ? paired.DeviceName
                     : "Android device";
+                DeviceName.Text = deviceLabel;
                 DeviceIp.Text = $"Encrypted session active · {ip} · TCP :{_server.ActiveTcpPort}";
                 DisconnectSessionBtn.Visibility = Visibility.Visible;
                 SetOnline(ip);
+                _logStore.StartSession(paired != null && !string.IsNullOrWhiteSpace(paired.DeviceName) ? paired.DeviceName : ip);
                 AddLog($"AUTH  Mobile connected from {ip}");
             });
         }
@@ -254,6 +275,8 @@ namespace ProPcRemote
                 DisconnectSessionBtn.Visibility = Visibility.Collapsed;
                 SetOffline();
                 AddLog($"AUTH  Mobile disconnected: {ip}");
+                _logStore.StartSession("Host");
+                RefreshLogFilterDropdowns();
             });
         }
 
@@ -434,39 +457,138 @@ namespace ProPcRemote
             TryFindResource(key) as System.Windows.Media.Brush ?? fallback;
 
         // ─────────────────────────────────────────────────────────────────
-        // Logs with Filter & Export
+        // Logs with Persistent Storage, Date/Time/Session Filter & Export
         // ─────────────────────────────────────────────────────────────────
 
         private void AddLog(string msg)
         {
-            string line = $"[{DateTime.Now:HH:mm:ss}]  {msg}";
-            _allLogs.Insert(0, line);
-            if (_allLogs.Count > 500) _allLogs.RemoveAt(_allLogs.Count - 1);
+            var (category, body) = SplitCategoryAndMessage(msg);
+            _logStore.Add(category, body);
+            RefreshLogFilterDropdowns();
             ApplyLogFilter();
+        }
+
+        private static (string Category, string Message) SplitCategoryAndMessage(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return ("SYS", string.Empty);
+            string[] prefixes = { "UNINST ", "AUTH  ", "CMD   ", "SYS   ", "SEC   ", "QR    ", "SET   " };
+            foreach (var prefix in prefixes)
+            {
+                if (raw.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return (prefix.Trim(), raw.Substring(prefix.Length).TrimStart());
+                }
+            }
+            return ("SYS", raw.Trim());
+        }
+
+        private LogFilterCriteria BuildCurrentLogFilter()
+        {
+            DateOnly? date = null;
+            if (!string.IsNullOrEmpty(_selectedLogDate) &&
+                DateOnly.TryParseExact(_selectedLogDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate))
+            {
+                date = parsedDate;
+            }
+
+            TimeSpan? fromTime = null;
+            string rawFrom = LogFromTimeBox?.Text?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(rawFrom))
+            {
+                if (ActivityLogStore.TryParseTimeInput(rawFrom, isEndBoundary: false, out var parsedFrom))
+                {
+                    fromTime = parsedFrom;
+                    LogFromTimeBox!.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+                }
+                else
+                {
+                    LogFromTimeBox!.BorderBrush = ResolveBrush("IsoDanger", System.Windows.Media.Brushes.Red);
+                }
+            }
+            else if (LogFromTimeBox != null)
+            {
+                LogFromTimeBox.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+            }
+
+            TimeSpan? toTime = null;
+            string rawTo = LogToTimeBox?.Text?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(rawTo))
+            {
+                if (ActivityLogStore.TryParseTimeInput(rawTo, isEndBoundary: true, out var parsedTo))
+                {
+                    toTime = parsedTo;
+                    LogToTimeBox!.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+                }
+                else
+                {
+                    LogToTimeBox!.BorderBrush = ResolveBrush("IsoDanger", System.Windows.Media.Brushes.Red);
+                }
+            }
+            else if (LogToTimeBox != null)
+            {
+                LogToTimeBox.BorderBrush = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Gray);
+            }
+
+            string query = LogSearchBox?.Text?.Trim() ?? string.Empty;
+            return new LogFilterCriteria(
+                Date: date,
+                FromTime: fromTime,
+                ToTime: toTime,
+                SessionId: _selectedLogSession,
+                Category: _logFilter,
+                SearchText: string.IsNullOrEmpty(query) ? null : query);
+        }
+
+        private void RefreshLogFilterDropdowns()
+        {
+            if (LogDateFilter == null || LogSessionFilter == null) return;
+            _updatingLogFilters = true;
+            try
+            {
+                var today = DateOnly.FromDateTime(DateTime.Now);
+                var dateItems = new List<LogFilterChoice> { new("All Dates", null) };
+                foreach (var d in _logStore.GetDistinctDates())
+                {
+                    string iso = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    string label = d == today ? $"{iso} (Today)" : iso;
+                    dateItems.Add(new LogFilterChoice(label, iso));
+                }
+
+                LogDateFilter.ItemsSource = dateItems;
+                var matchedDate = dateItems.FirstOrDefault(i => i.Value == _selectedLogDate) ?? dateItems[0];
+                LogDateFilter.SelectedItem = matchedDate;
+                _selectedLogDate = matchedDate.Value;
+
+                var sessionItems = new List<LogFilterChoice> { new("All Sessions", null) };
+                foreach (var sess in _logStore.GetDistinctSessions())
+                {
+                    sessionItems.Add(new LogFilterChoice(sess, sess));
+                }
+
+                LogSessionFilter.ItemsSource = sessionItems;
+                var matchedSess = sessionItems.FirstOrDefault(i => i.Value == _selectedLogSession) ?? sessionItems[0];
+                LogSessionFilter.SelectedItem = matchedSess;
+                _selectedLogSession = matchedSess.Value;
+            }
+            finally
+            {
+                _updatingLogFilters = false;
+            }
         }
 
         private void ApplyLogFilter()
         {
-            string query = LogSearchBox?.Text?.Trim() ?? "";
-            IEnumerable<string> filtered = _allLogs;
-
-            if (_logFilter == "AUTH")
-                filtered = filtered.Where(l => l.Contains("AUTH") || l.Contains("authenticated") || l.Contains("Revoked"));
-            else if (_logFilter == "CMD")
-                filtered = filtered.Where(l => l.Contains("CMD"));
-            else if (_logFilter == "SEC")
-                filtered = filtered.Where(l => l.Contains("SAFE_MODE") || l.Contains("RATE_LIMIT") || l.Contains("FAILED") || l.Contains("blocked") || l.Contains("Oversized") || l.Contains("Replay"));
-
-            if (!string.IsNullOrEmpty(query))
-                filtered = filtered.Where(l => l.Contains(query, StringComparison.OrdinalIgnoreCase));
+            var filter = BuildCurrentLogFilter();
+            var filtered = _logStore.Query(filter);
 
             _visibleLogs.Clear();
-            foreach (var l in filtered)
-                _visibleLogs.Add(l);
+            foreach (var entry in filtered)
+                _visibleLogs.Add(entry.FormattedLine);
 
-            LogCountText.Text = _visibleLogs.Count == _allLogs.Count
-                ? (_allLogs.Count == 1 ? "1 event recorded" : $"{_allLogs.Count} events recorded")
-                : $"{_visibleLogs.Count} of {_allLogs.Count} events shown";
+            int total = _logStore.TotalCount;
+            LogCountText.Text = _visibleLogs.Count == total
+                ? (total == 1 ? "1 event recorded · Auto-saved" : $"{total} events recorded · Auto-saved")
+                : $"{_visibleLogs.Count} of {total} events shown · Auto-saved";
         }
 
         private void LogFilter_Click(object s, RoutedEventArgs e)
@@ -479,31 +601,110 @@ namespace ProPcRemote
             ApplyLogFilter();
         }
 
-        private void LogSearchBox_TextChanged(object s, TextChangedEventArgs e) => ApplyLogFilter();
+        private void LogSearchBox_TextChanged(object s, TextChangedEventArgs e)
+        {
+            if (LogSearchPlaceholder != null)
+                LogSearchPlaceholder.Visibility = string.IsNullOrEmpty(LogSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            ApplyLogFilter();
+        }
+
+        private void LogTimeFilter_TextChanged(object s, TextChangedEventArgs e)
+        {
+            if (LogFromTimePlaceholder != null)
+                LogFromTimePlaceholder.Visibility = string.IsNullOrEmpty(LogFromTimeBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            if (LogToTimePlaceholder != null)
+                LogToTimePlaceholder.Visibility = string.IsNullOrEmpty(LogToTimeBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            ApplyLogFilter();
+        }
+
+        private void LogDateFilter_SelectionChanged(object s, SelectionChangedEventArgs e)
+        {
+            if (_updatingLogFilters) return;
+            _selectedLogDate = (LogDateFilter.SelectedItem as LogFilterChoice)?.Value;
+            ApplyLogFilter();
+        }
+
+        private void LogSessionFilter_SelectionChanged(object s, SelectionChangedEventArgs e)
+        {
+            if (_updatingLogFilters) return;
+            _selectedLogSession = (LogSessionFilter.SelectedItem as LogFilterChoice)?.Value;
+            ApplyLogFilter();
+        }
+
+        private void ResetLogFilters_Click(object s, RoutedEventArgs e)
+        {
+            _updatingLogFilters = true;
+            try
+            {
+                _logFilter = "ALL";
+                _selectedLogDate = null;
+                _selectedLogSession = null;
+
+                var allBtns = new[] { FilterAllBtn, FilterAuthBtn, FilterCmdBtn, FilterSecBtn };
+                foreach (var b in allBtns)
+                    b.Style = (Style)FindResource(ReferenceEquals(b, FilterAllBtn) ? "IsoPrimaryButton" : "IsoSecondaryButton");
+
+                LogSearchBox.Text = string.Empty;
+                LogFromTimeBox.Text = string.Empty;
+                LogToTimeBox.Text = string.Empty;
+                if (LogDateFilter.Items.Count > 0) LogDateFilter.SelectedIndex = 0;
+                if (LogSessionFilter.Items.Count > 0) LogSessionFilter.SelectedIndex = 0;
+            }
+            finally
+            {
+                _updatingLogFilters = false;
+            }
+            ApplyLogFilter();
+        }
 
         private void ClearLog_Click(object s, RoutedEventArgs e)
         {
-            _allLogs.Clear();
-            _visibleLogs.Clear();
-            LogCountText.Text = "0 events recorded";
+            if (_logStore.TotalCount == 0) return;
+            var confirm = System.Windows.MessageBox.Show(
+                "Clear all saved activity logs from disk and view?",
+                "Clear Activity Logs",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            _logStore.Clear();
+            RefreshLogFilterDropdowns();
+            ApplyLogFilter();
+        }
+
+        private void OpenLogsFolder_Click(object s, RoutedEventArgs e)
+        {
+            try
+            {
+                Directory.CreateDirectory(_logStore.LogDirectory);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_logStore.LogDirectory) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                FooterStatus.Text = $"Unable to open logs folder: {ex.Message}";
+            }
         }
 
         private void ExportLog_Click(object s, RoutedEventArgs e)
         {
+            var filter = BuildCurrentLogFilter();
             if (_visibleLogs.Count == 0)
             {
-                FooterStatus.Text = "No log lines to export.";
+                FooterStatus.Text = "No matching log lines to save.";
                 return;
             }
+
+            Directory.CreateDirectory(_logStore.LogDirectory);
             using var dlg = new System.Windows.Forms.SaveFileDialog
             {
-                FileName = $"propcremote-log-{DateTime.Now:yyyyMMdd-HHmm}.txt",
-                Filter = "Text Files (*.txt)|*.txt"
+                InitialDirectory = _logStore.LogDirectory,
+                FileName = ActivityLogStore.BuildSuggestedFileName(filter, DateTime.Now),
+                Filter = "Text Files (*.txt)|*.txt|Log Files (*.log)|*.log|CSV Files (*.csv)|*.csv"
             };
             if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
             {
-                File.WriteAllLines(dlg.FileName, _visibleLogs);
-                FooterStatus.Text = $"Exported {_visibleLogs.Count} log lines.";
+                int count = _logStore.ExportFiltered(dlg.FileName, filter);
+                FooterStatus.Text = $"Saved {count} filtered log line(s) to {Path.GetFileName(dlg.FileName)}.";
             }
         }
 
@@ -717,10 +918,14 @@ namespace ProPcRemote
             PairedDevicesList.ItemsSource = devices.Select(d =>
             {
                 string shortId = d.DeviceId.Length > 8 ? d.DeviceId[..8] : d.DeviceId;
+                var perms = d.EffectivePermissions;
+                string scope = (perms.AllowInput && perms.AllowFiles && perms.AllowPower && perms.AllowApps)
+                    ? "Full access"
+                    : "Media only";
                 return new PairedDeviceViewItem(
                     d.DeviceId,
                     d.DeviceName,
-                    $"ID {shortId} · Paired {d.PairedAtUtc.ToLocalTime():MMM d, HH:mm}");
+                    $"ID {shortId} · {scope} · Paired {d.PairedAtUtc.ToLocalTime():MMM d, HH:mm}");
             }).ToList();
         }
 
@@ -912,7 +1117,7 @@ namespace ProPcRemote
 
         private void LoadTransferPrefsUi()
         {
-            ReceiveFolderText.Text = SystemController.ResolveReceiveInboxPath();
+            ReceiveFolderText.Text = SystemController.ResolveReceiveInboxPath(ThemeManager.PolicyStore.Current.CustomReceiveInbox, ThemeManager.PolicyStore.Current.RestrictFilesToUserProfile);
             AutoAcceptUploadsCheck.IsChecked = ThemeManager.AutoAcceptUploads;
         }
 
@@ -1011,7 +1216,7 @@ namespace ProPcRemote
 
         private void OpenReceiveFolder_Click(object s, RoutedEventArgs e)
         {
-            string dir = SystemController.ResolveReceiveInboxPath();
+            string dir = SystemController.ResolveReceiveInboxPath(ThemeManager.PolicyStore.Current.CustomReceiveInbox, ThemeManager.PolicyStore.Current.RestrictFilesToUserProfile);
             try
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
@@ -1024,7 +1229,7 @@ namespace ProPcRemote
             using var dlg = new System.Windows.Forms.FolderBrowserDialog
             {
                 Description = "Choose default folder for files received from your phone",
-                SelectedPath = SystemController.ResolveReceiveInboxPath(),
+                SelectedPath = SystemController.ResolveReceiveInboxPath(ThemeManager.PolicyStore.Current.CustomReceiveInbox, ThemeManager.PolicyStore.Current.RestrictFilesToUserProfile),
                 UseDescriptionForTitle = true
             };
             if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))

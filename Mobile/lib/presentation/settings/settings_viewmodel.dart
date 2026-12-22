@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../data/repositories/phone_file_repository.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 
@@ -103,8 +103,11 @@ class SettingsViewModel extends Notifier<SettingsState> {
 
     unawaited(_loadSecurePin());
 
+    final savedName = prefs.getString('set_deviceName');
     return SettingsState(
-      deviceName: Platform.localHostname,
+      deviceName: (savedName != null && savedName.trim().isNotEmpty)
+          ? savedName.trim()
+          : PhoneFileRepository.resolveDefaultDeviceHostname(),
       pairingPin: '',
       autoConnect: prefs.getBool('set_autoConnect') ?? true,
       autoReconnect: prefs.getBool('set_autoReconnect') ?? true,
@@ -209,9 +212,18 @@ class SettingsViewModel extends Notifier<SettingsState> {
     _saveBool('set_reduceMotion', val);
   }
 
+  void setDeviceName(String name) {
+    final cleaned = name.trim();
+    final effective = cleaned.isEmpty ? PhoneFileRepository.resolveDefaultDeviceHostname() : cleaned;
+    state = state.copyWith(deviceName: effective);
+    unawaited(ref.read(sharedPreferencesProvider).setString('set_deviceName', effective));
+    ref.read(networkServiceProvider.notifier).setDeviceName(effective);
+  }
+
   void toggleDeveloperMode(bool val) {
     state = state.copyWith(developerMode: val);
     _saveBool('set_developerMode', val);
+    ref.read(networkServiceProvider.notifier).setDeveloperMode(val);
   }
 
   void toggleConnectionAlerts(bool val) {
@@ -222,6 +234,29 @@ class SettingsViewModel extends Notifier<SettingsState> {
   void toggleCommandFeedback(bool val) {
     state = state.copyWith(commandFeedback: val);
     _saveBool('set_commandFeedback', val);
+  }
+
+  void resetDefaults() {
+    state = SettingsState(
+      deviceName: PhoneFileRepository.resolveDefaultDeviceHostname(),
+      pairingPin: '',
+      autoConnect: true,
+      autoReconnect: true,
+      requireAuth: true,
+      confirmDangerousActions: true,
+      biometricEnabled: false,
+      pointerSpeed: 0.5,
+      naturalScrolling: true,
+      hapticFeedback: true,
+      confirmLargeFiles: true,
+      autoResumeTransfers: true,
+      autoReceivePcFiles: true,
+      themeMode: ThemeMode.dark,
+      reduceMotion: false,
+      developerMode: false,
+      connectionAlerts: true,
+      commandFeedback: true,
+    );
   }
 }
 

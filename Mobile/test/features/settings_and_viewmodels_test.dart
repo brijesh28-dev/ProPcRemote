@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:remote_app/core/providers/app_providers.dart';
 import 'package:remote_app/core/security/biometric_auth_service.dart';
 import 'package:remote_app/core/security/credential_store.dart';
+import 'package:remote_app/core/services/local_file_opener.dart';
 import 'package:remote_app/core/services/network_service.dart';
 import 'package:remote_app/presentation/controls/controls_viewmodel.dart';
 import 'package:remote_app/presentation/dashboard/dashboard_viewmodel.dart';
@@ -19,6 +20,8 @@ import 'package:remote_app/presentation/touchpad/touchpad_viewmodel.dart';
 
 class _FakeNetworkService extends NetworkService {
   final List<String> sentPayloads = [];
+  bool devModeEnabled = false;
+  String? customDeviceName;
   final StreamController<IncomingFileOffer> offerController =
       StreamController<IncomingFileOffer>.broadcast();
   NetworkState initial = const NetworkState();
@@ -28,6 +31,16 @@ class _FakeNetworkService extends NetworkService {
   NetworkState build() {
     ref.onDispose(offerController.close);
     return initial;
+  }
+
+  @override
+  void setDeveloperMode(bool enabled) {
+    devModeEnabled = enabled;
+  }
+
+  @override
+  void setDeviceName(String name) {
+    customDeviceName = name;
   }
 
   @override
@@ -76,6 +89,8 @@ void main() {
     vm.toggleReduceMotion(true);
     vm.toggleBiometric(true);
     vm.setPointerSpeed(0.85);
+    vm.setDeviceName('Field Phone');
+    vm.toggleDeveloperMode(true);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
     final state = container.read(settingsViewModelProvider);
@@ -83,6 +98,10 @@ void main() {
     expect(state.reduceMotion, isTrue);
     expect(state.biometricEnabled, isTrue);
     expect(state.pointerSpeed, closeTo(0.85, 1e-6));
+    expect(state.deviceName, 'Field Phone');
+    expect(state.developerMode, isTrue);
+    expect(fakeNet.customDeviceName, 'Field Phone');
+    expect(fakeNet.devModeEnabled, isTrue);
 
     // Re-create container reading same prefs to verify persistence
     final container2 = ProviderContainer.test(
@@ -193,8 +212,8 @@ void main() {
 
     final vm = container.read(filesViewModelProvider.notifier);
     vm.seedFilesForTest(const [
-      MockFile(id: '1', name: 'Report.pdf', type: FileType.document, size: '1.2 MB', modified: '2026-12-11', path: r'C:\Report.pdf'),
-      MockFile(id: '2', name: 'Vacation.png', type: FileType.image, size: '3.4 MB', modified: '2026-12-11', path: r'C:\Vacation.png'),
+      RemoteFileEntry(id: '1', name: 'Report.pdf', type: FileType.document, size: '1.2 MB', modified: '2026-12-11', path: r'C:\Report.pdf'),
+      RemoteFileEntry(id: '2', name: 'Vacation.png', type: FileType.image, size: '3.4 MB', modified: '2026-12-11', path: r'C:\Vacation.png'),
     ]);
 
     vm.updateSearch('rep');
@@ -247,7 +266,7 @@ void main() {
     vm.setDownloadsDirOverrideForTest(tempDir);
 
     final savedPath = await vm.downloadPcFile(
-      MockFile(
+      RemoteFileEntry(
         id: r'C:\big.bin',
         name: 'big.bin',
         type: FileType.archive,
@@ -329,12 +348,231 @@ void main() {
 
     // Sort & Filter checks
     vm.seedFilesForTest(const [
-      MockFile(id: '1', name: 'z_photo.png', type: FileType.image, size: '2 KB', sizeBytes: 2000, modified: '2026-12-11', path: r'C:\z_photo.png'),
-      MockFile(id: '2', name: 'a_notes.pdf', type: FileType.document, size: '9 KB', sizeBytes: 9000, modified: '2026-12-10', path: r'C:\a_notes.pdf'),
+      RemoteFileEntry(id: '1', name: 'z_photo.png', type: FileType.image, size: '2 KB', sizeBytes: 2000, modified: '2026-12-11', path: r'C:\z_photo.png'),
+      RemoteFileEntry(id: '2', name: 'a_notes.pdf', type: FileType.document, size: '9 KB', sizeBytes: 9000, modified: '2026-12-10', path: r'C:\a_notes.pdf'),
     ]);
     vm.setSortOption(FileSortOption.sizeDesc);
     expect(container.read(filesViewModelProvider).filteredFiles.first.name, 'a_notes.pdf');
     vm.setFilterKind(FileFilterKind.media);
     expect(container.read(filesViewModelProvider).filteredFiles.length, 1);
+  });
+
+  test('ControlsViewModel syncs media/powerMode/displays/processes and Touchpad syncs cursor', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetworkService();
+    fakeNet.initial = const NetworkState(isConnected: true, connectedHost: 'Dev-PC');
+    fakeNet.onSendQuery = (query) async {
+      if (query == 'GET:DISPLAYS') {
+        return '[{"id":"\\\\\\\\.\\\\DISPLAY1","name":"Primary · 1920×1080","primary":true,"width":1920,"height":1080},{"id":"\\\\\\\\.\\\\DISPLAY2","name":"Display 2 · 2560×1440","primary":false,"width":2560,"height":1440}]';
+      }
+      if (query == 'GET:PROCESSES') {
+        return '[{"pid":4242,"name":"code","title":"VS Code","memoryMb":512.4,"responding":true}]';
+      }
+      return null;
+    };
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    // Initialize watchers before emitting telemetry state
+    container.read(controlsViewModelProvider);
+    container.read(touchpadViewModelProvider);
+    container.read(filesViewModelProvider);
+
+    fakeNet.emitState(
+      const NetworkState(
+        isConnected: true,
+        connectedHost: 'Dev-PC',
+        telemetry: TelemetryData(
+          hostname: 'Dev-PC',
+          powerMode: 'Performance',
+          isMediaPlaying: true,
+          mediaTitle: 'Midnight City',
+          mediaArtist: 'M83',
+          cursorX: 0.25,
+          cursorY: 0.75,
+          drives: [DriveTelemetry(letter: 'C', label: 'Windows SSD', totalGb: 500, freeGb: 200)],
+        ),
+      ),
+    );
+
+    final ctrl = container.read(controlsViewModelProvider);
+    expect(ctrl.powerMode, 'Performance');
+    expect(ctrl.isPlaying, isTrue);
+    expect(ctrl.songName, 'Midnight City');
+    expect(ctrl.artistName, 'M83');
+
+    final pad = container.read(touchpadViewModelProvider);
+    expect(pad.cursorX, closeTo(0.25, 1e-6));
+    expect(pad.cursorY, closeTo(0.75, 1e-6));
+
+    final filesState = container.read(filesViewModelProvider);
+    expect(filesState.drives.first.name, 'Windows SSD');
+
+    final ctrlVm = container.read(controlsViewModelProvider.notifier);
+    await ctrlVm.refreshDisplays();
+    await ctrlVm.refreshRunningProcesses();
+    final updatedCtrl = container.read(controlsViewModelProvider);
+    expect(updatedCtrl.availableDisplays.length, 2);
+    expect(updatedCtrl.runningProcesses.first.name, 'code');
+
+    ctrlVm.selectDisplay(r'\\.\DISPLAY2');
+    expect(fakeNet.sentPayloads, contains(r'SET:DISPLAY:\\.\DISPLAY2'));
+  });
+
+  test('FilesViewModel resumes partial .propc.part download without re-fetching completed chunks', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetworkService();
+    final tempDir = await Directory.systemTemp.createTemp('propc_resume_dl_');
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    const chunkSize = 1024 * 1024;
+    final totalBytes = chunkSize + 512 * 1024; // 1.5 MB = 2 chunks
+    final sourceBytes = Uint8List.fromList(List<int>.generate(totalBytes, (i) => (i * 17) & 0xFF));
+    final digest = await crypto_pkg.Sha256().hash(sourceBytes);
+    final goodHash = digest.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+    // Seed 1 full chunk in .propc.part as if interrupted earlier
+    final partialFile = File('${tempDir.path}/archive.zip.propc.part');
+    await partialFile.writeAsBytes(sourceBytes.sublist(0, chunkSize));
+
+    final requestedOffsets = <int>[];
+    fakeNet.onSendQuery = (query) async {
+      if (query.startsWith('FILE:GETCHUNK:')) {
+        final spec = query.substring('FILE:GETCHUNK:'.length).split('|');
+        final off = int.parse(spec[1]);
+        final len = int.parse(spec[2]);
+        requestedOffsets.add(off);
+        return base64Encode(sourceBytes.sublist(off, off + len));
+      }
+      if (query.startsWith('FILE:HASH:')) return goodHash;
+      return null;
+    };
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final vm = container.read(filesViewModelProvider.notifier);
+    vm.setDownloadsDirOverrideForTest(tempDir);
+
+    final outPath = await vm.downloadPcFile(
+      RemoteFileEntry(
+        id: r'C:\archive.zip',
+        name: 'archive.zip',
+        type: FileType.archive,
+        size: '1.5 MB',
+        sizeBytes: totalBytes,
+        modified: '2026-12-11',
+        path: r'C:\archive.zip',
+      ),
+      resumePartialPath: partialFile.path,
+    );
+
+    expect(outPath, isNotNull);
+    expect(requestedOffsets, equals([chunkSize])); // skipped offset 0!
+    expect(await partialFile.exists(), isFalse);
+    expect(await File(outPath!).readAsBytes(), orderedEquals(sourceBytes));
+  });
+
+  test('FilesViewModel openLocalFileWithSystem delegates to injected LocalFileOpenerPort', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetworkService();
+    final fakeOpener = FakeLocalFileOpenerPort();
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        localFileOpenerProvider.overrideWithValue(fakeOpener),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final ok = await container
+        .read(filesViewModelProvider.notifier)
+        .openLocalFileWithSystem('/tmp/manual.pdf');
+    expect(ok, isTrue);
+    expect(fakeOpener.openedPaths, equals(['/tmp/manual.pdf']));
+  });
+
+  test('computeFileSha256Hex hashes multi-chunk file in background isolate via streaming sink', () async {
+    final tempDir = await Directory.systemTemp.createTemp('propc_sha_stream_');
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    final file = File('${tempDir.path}/payload.bin');
+    final bytes = Uint8List.fromList(List<int>.generate(150 * 1024 + 13, (i) => (i * 31) & 0xFF));
+    await file.writeAsBytes(bytes);
+
+    final expected = (await crypto_pkg.Sha256().hash(bytes))
+        .bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+
+    final actual = await computeFileSha256Hex(file.path, chunkBytes: 16 * 1024);
+    expect(actual, equals(expected));
+
+    final emptyFile = File('${tempDir.path}/empty.bin');
+    await emptyFile.writeAsBytes(const <int>[]);
+    expect(
+      await computeFileSha256Hex(emptyFile.path),
+      equals('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
+    );
+  });
+
+  test('NetworkService watchdog requires missed ping probes after event-loop stalls and avoids localhost name on mobile', () {
+    // When main isolate wakes from heavy work >12s with 0 missed pings, do not kill healthy socket immediately
+    expect(
+      NetworkService.shouldTriggerDeadPeerWatchdog(
+        elapsedSinceRx: const Duration(seconds: 15),
+        pingsSinceLastRx: 0,
+      ),
+      isFalse,
+    );
+    expect(
+      NetworkService.shouldTriggerDeadPeerWatchdog(
+        elapsedSinceRx: const Duration(seconds: 15),
+        pingsSinceLastRx: 1,
+      ),
+      isFalse,
+    );
+    expect(
+      NetworkService.shouldTriggerDeadPeerWatchdog(
+        elapsedSinceRx: const Duration(seconds: 15),
+        pingsSinceLastRx: 2,
+      ),
+      isTrue,
+    );
+
+    expect(
+      NetworkService.resolveDeviceDisplayName(
+        overrideName: null,
+        rawHostname: 'localhost',
+        isAndroid: true,
+        isIOS: false,
+      ),
+      equals('Android Device'),
+    );
+    expect(
+      NetworkService.resolveDeviceDisplayName(
+        overrideName: 'My Pixel',
+        rawHostname: 'localhost',
+        isAndroid: true,
+        isIOS: false,
+      ),
+      equals('My Pixel'),
+    );
   });
 }

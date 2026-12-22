@@ -6,6 +6,7 @@ import 'controls_viewmodel.dart';
 import 'components/controls_header.dart';
 import 'components/controls_search_bar.dart';
 import 'components/hub_components.dart';
+import 'components/macro_deck_section.dart';
 import 'categories/category_detail_screen.dart';
 
 class SystemControlsScreen extends ConsumerWidget {
@@ -29,7 +30,7 @@ class SystemControlsScreen extends ConsumerWidget {
             .toList();
 
     final matchingCommands = q.isEmpty
-        ? const <MockCommand>[]
+        ? const <ControlCommand>[]
         : state.allCommands
             .where((cmd) => cmd.name.toLowerCase().contains(q))
             .toList();
@@ -62,6 +63,23 @@ class SystemControlsScreen extends ConsumerWidget {
                       ),
                       if (state.favoriteCommands.isNotEmpty)
                         const SizedBox(height: 20),
+                      MacroDeckSection(
+                        macros: state.customMacros,
+                        onRunMacro: (macro) async {
+                          final err = await vm.runCustomMacro(macro);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(err ?? 'Macro "${macro.label}" executed')),
+                            );
+                          }
+                        },
+                        onDeleteMacro: vm.deleteCustomMacro,
+                        onAddMacro: () async {
+                          final created = await showCreateMacroDialog(context);
+                          if (created != null) vm.addCustomMacro(created);
+                        },
+                      ),
+                      const SizedBox(height: 20),
                     ] else if (matchingCommands.isNotEmpty) ...[
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),

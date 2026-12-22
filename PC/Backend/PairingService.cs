@@ -9,6 +9,17 @@ using System.Text.Json;
 
 namespace ProPcRemote
 {
+    public sealed record DevicePermissions(
+        bool AllowInput = true,
+        bool AllowFiles = true,
+        bool AllowPower = true,
+        bool AllowApps = true)
+    {
+        public static DevicePermissions Full { get; } = new();
+        public static DevicePermissions GuestMediaOnly { get; } =
+            new(AllowInput: false, AllowFiles: false, AllowPower: false, AllowApps: false);
+    }
+
     public sealed class PairedDeviceRecord
     {
         public string DeviceId { get; set; } = string.Empty;
@@ -17,6 +28,10 @@ namespace ProPcRemote
         public string PairTokenBase64 { get; set; } = string.Empty;
         public DateTime PairedAtUtc { get; set; }
         public DateTime LastSeenUtc { get; set; }
+        public DevicePermissions? Permissions { get; set; } = DevicePermissions.Full;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public DevicePermissions EffectivePermissions => Permissions ?? DevicePermissions.Full;
     }
 
     internal sealed class AuthAttemptState
@@ -44,6 +59,7 @@ namespace ProPcRemote
         private readonly string _legacyStorePath;
         private readonly string _identityPath;
         private readonly Func<DateTime> _utcNow;
+        private readonly Action<string>? _onError;
         private readonly object _storeLock = new();
 
         private string _currentPin = string.Empty;
@@ -51,6 +67,7 @@ namespace ProPcRemote
         private DateTime _pinExpiresAtUtc;
         private int _globalRecentFailures;
         private List<PairedDeviceRecord> _pairedDevices;
+        private readonly CryptoService _pcIdentityCrypto;
         private readonly byte[] _pcIdentityPublicKey;
         private readonly ConcurrentDictionary<string, AuthAttemptState> _attempts = new();
 
@@ -59,6 +76,7 @@ namespace ProPcRemote
         public DateTime PinExpiresAtUtc => _pinExpiresAtUtc;
         public bool IsPinExpired => _utcNow() >= _pinExpiresAtUtc;
         public int SecondsUntilPinExpiry => Math.Max(0, (int)Math.Ceiling((_pinExpiresAtUtc - _utcNow()).TotalSeconds));
+        internal CryptoService IdentityCrypto => _pcIdentityCrypto;
 
         public IReadOnlyList<PairedDeviceRecord> PairedDevices
         {
@@ -88,7 +106,7 @@ namespace ProPcRemote
         {
         }
 
-        public PairingService(string? baseDirectory, Func<DateTime>? utcNow = null)
+        public PairingService(string? baseDirectory, Func<DateTime>? utcNow = null, Action<string>? onError = null)
         {
             _baseDir = string.IsNullOrWhiteSpace(baseDirectory)
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProPcRemote")
@@ -97,10 +115,12 @@ namespace ProPcRemote
             _legacyStorePath = Path.Combine(_baseDir, "paired_device.dat");
             _identityPath = Path.Combine(_baseDir, "pc_identity.dat");
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
+            _onError = onError;
 
             RotateCredentials();
             _pairedDevices = LoadPairedDevices();
-            _pcIdentityPublicKey = LoadOrCreatePcIdentityPublicKey();
+            _pcIdentityCrypto = LoadOrCreatePcIdentityCrypto();
+            _pcIdentityPublicKey = _pcIdentityCrypto.PublicKey;
         }
 
         public bool ValidatePin(string submittedPin)
@@ -139,7 +159,7 @@ namespace ProPcRemote
             _globalRecentFailures = 0;
         }
 
-        public string BuildQrPayload(IReadOnlyList<string> hosts, int port)
+        public string BuildQrPayload(IReadOnlyList<string> hosts, int port, string? macAddress = null, string? hostName = null)
         {
             EnsureValidPin();
             var cleanHosts = (hosts ?? Array.Empty<string>())
@@ -150,15 +170,31 @@ namespace ProPcRemote
 
             var payload = new
             {
-                v = 2,
+                v = 3,
                 host = cleanHosts.Count > 0 ? cleanHosts[0] : "127.0.0.1",
                 hosts = cleanHosts,
                 port,
-                pin = _currentPin,
                 qrSecret = _currentQrSecret,
-                pub = PcIdentityPublicKeyBase64
+                pub = PcIdentityPublicKeyBase64,
+                mac = macAddress ?? string.Empty,
+                name = hostName ?? Environment.MachineName
             };
             return JsonSerializer.Serialize(payload);
+        }
+
+        public static string BuildAuthTranscriptV3(
+            string negotiatedCaps,
+            string authMode,
+            string deviceId,
+            string deviceName,
+            string pcIdPubB64,
+            string mobileIdPubB64,
+            string pcEphPubB64,
+            string mobileEphPubB64,
+            string serverNonceB64,
+            string clientNonceB64)
+        {
+            return $"ProPcRemote-v3|3|{negotiatedCaps}|{authMode}|{deviceId}|{deviceName}|{pcIdPubB64}|{mobileIdPubB64}|{pcEphPubB64}|{mobileEphPubB64}|{serverNonceB64}|{clientNonceB64}";
         }
 
         public static string BuildAuthTranscript(
@@ -255,13 +291,39 @@ namespace ProPcRemote
                 {
                     byte[] token = Convert.FromBase64String(dev.PairTokenBase64);
                     if (token.Length != 32) return null;
-                    dev.LastSeenUtc = _utcNow();
+                    DateTime now = _utcNow();
+                    if ((now - dev.LastSeenUtc) >= TimeSpan.FromMinutes(1))
+                    {
+                        dev.LastSeenUtc = now;
+                        SavePairedDevices(_pairedDevices);
+                    }
                     return token;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    _onError?.Invoke($"Paired device token decode failed for {dev.DeviceId}: {ex.Message}");
                     return null;
                 }
+            }
+        }
+
+        public PairedDeviceRecord? FindDevice(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return null;
+            lock (_storeLock)
+                return _pairedDevices.FirstOrDefault(d => CryptographicEquals(d.DeviceId, deviceId));
+        }
+
+        public bool UpdateDevicePermissions(string deviceId, DevicePermissions permissions)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return false;
+            lock (_storeLock)
+            {
+                var dev = _pairedDevices.FirstOrDefault(d => CryptographicEquals(d.DeviceId, deviceId));
+                if (dev == null) return false;
+                dev.Permissions = permissions;
+                SavePairedDevices(_pairedDevices);
+                return true;
             }
         }
 
@@ -316,7 +378,16 @@ namespace ProPcRemote
             PruneStaleAttempts();
 
             if (_attempts.Count >= 256 && !_attempts.ContainsKey(ip))
-                _attempts.Clear();
+            {
+                var victims = _attempts
+                    .OrderBy(kv => kv.Value.BlockedUntilUtc > now ? 1 : 0)
+                    .ThenBy(kv => kv.Value.WindowStartUtc)
+                    .Take(64)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var k in victims)
+                    _attempts.TryRemove(k, out _);
+            }
 
             var st = _attempts.AddOrUpdate(
                 ip,
@@ -380,44 +451,49 @@ namespace ProPcRemote
         // DPAPI persistence
         // ─────────────────────────────────────────────────────────────────────
 
-        private byte[] LoadOrCreatePcIdentityPublicKey()
+        private CryptoService LoadOrCreatePcIdentityCrypto()
         {
-            try
+            if (File.Exists(_identityPath))
             {
-                if (File.Exists(_identityPath))
+                try
                 {
                     byte[] enc = File.ReadAllBytes(_identityPath);
                     byte[] priv = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
                     try
                     {
                         if (priv.Length == 32)
-                        {
-                            using var c = CryptoService.CreateFromPrivateKey(priv);
-                            return c.PublicKey;
-                        }
+                            return CryptoService.CreateFromPrivateKey(priv);
+                        _onError?.Invoke($"Corrupted PC identity key length ({priv.Length} bytes) at {_identityPath}; regenerating.");
                     }
                     finally
                     {
                         CryptographicOperations.ZeroMemory(priv);
                     }
                 }
+                catch (Exception ex)
+                {
+                    _onError?.Invoke($"Failed to load PC identity key at {_identityPath}: {ex.Message}; regenerating.");
+                }
             }
-            catch { }
 
-            using var fresh = new CryptoService();
-            byte[] newPriv = fresh.ExportPrivateKey();
+            using var exportable = new CryptoService(allowPrivateKeyExport: true);
+            byte[] newPriv = exportable.ExportPrivateKey();
             try
             {
                 Directory.CreateDirectory(_baseDir);
                 byte[] enc = ProtectedData.Protect(newPriv, null, DataProtectionScope.CurrentUser);
-                File.WriteAllBytes(_identityPath, enc);
+                WriteFileAtomic(_identityPath, enc);
+                return CryptoService.CreateFromPrivateKey(newPriv);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _onError?.Invoke($"Failed to persist PC identity key at {_identityPath}: {ex.Message}");
+                return new CryptoService();
+            }
             finally
             {
                 CryptographicOperations.ZeroMemory(newPriv);
             }
-            return fresh.PublicKey;
         }
 
         private List<PairedDeviceRecord> LoadPairedDevices()
@@ -459,7 +535,10 @@ namespace ProPcRemote
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _onError?.Invoke($"Failed to load paired device store: {ex.Message}");
+            }
             return new List<PairedDeviceRecord>();
         }
 
@@ -472,14 +551,24 @@ namespace ProPcRemote
                 try
                 {
                     byte[] encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
-                    File.WriteAllBytes(_storePath, encrypted);
+                    WriteFileAtomic(_storePath, encrypted);
                 }
                 finally
                 {
                     CryptographicOperations.ZeroMemory(plain);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _onError?.Invoke($"Failed to save paired device store: {ex.Message}");
+            }
+        }
+
+        private static void WriteFileAtomic(string targetPath, byte[] bytes)
+        {
+            string tmpPath = targetPath + ".tmp";
+            File.WriteAllBytes(tmpPath, bytes);
+            File.Move(tmpPath, targetPath, overwrite: true);
         }
 
         private static void TryDeleteFile(string path)

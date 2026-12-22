@@ -8,11 +8,13 @@ import 'package:remote_app/core/security/credential_store.dart';
 import 'package:remote_app/core/services/network_service.dart';
 import 'package:remote_app/core/theme/app_theme.dart';
 import 'package:remote_app/presentation/common/offline_banner.dart';
+import 'package:remote_app/presentation/files/components/file_action_sheet.dart';
 import 'package:remote_app/presentation/files/components/files_header.dart';
 import 'package:remote_app/presentation/files/components/transfer_card.dart';
 import 'package:remote_app/presentation/files/files_viewmodel.dart';
 import 'package:remote_app/presentation/main_screen.dart';
 import 'package:remote_app/presentation/settings/settings_viewmodel.dart';
+import 'package:remote_app/presentation/touchpad/components/touchpad_utility_strip.dart';
 
 class _TestNetworkService extends NetworkService {
   NetworkState initial = const NetworkState();
@@ -26,7 +28,7 @@ class _TestNetworkService extends NetworkService {
 
 void main() {
   testWidgets('TransferCard handles "--" totalSize without throwing FormatException', (tester) async {
-    const transfer = MockTransfer(
+    const transfer = FileTransferItem(
       id: 't1',
       fileName: 'sample.bin',
       isUpload: false,
@@ -143,7 +145,7 @@ void main() {
     final element = tester.element(find.byType(MainScreen));
     final container = ProviderScope.containerOf(element);
     container.read(filesViewModelProvider.notifier).seedTransfersForTest(const [
-      MockTransfer(
+      FileTransferItem(
         id: 't_live',
         fileName: 'movie.mp4',
         isUpload: false,
@@ -196,7 +198,7 @@ void main() {
           body: Column(
             children: [
               const TransferCard(
-                transfer: MockTransfer(
+                transfer: FileTransferItem(
                   id: 't_verified',
                   fileName: 'done.zip',
                   isUpload: false,
@@ -213,7 +215,7 @@ void main() {
                 onCancel: _noop,
               ),
               TransferCard(
-                transfer: const MockTransfer(
+                transfer: const FileTransferItem(
                   id: 't_offer',
                   fileName: 'incoming.pdf',
                   isUpload: false,
@@ -236,6 +238,95 @@ void main() {
     expect(find.text('SHA-256'), findsOneWidget);
     expect(find.text('Accept'), findsOneWidget);
     expect(find.text('Decline'), findsOneWidget);
+  });
+
+  testWidgets('TouchpadUtilityStrip sensitivity sheet slider updates live while dragged', (tester) async {
+    double latest = 0.0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => TouchpadUtilityStrip(
+              isDragLocked: false,
+              onToggleDragLock: _noop,
+              scrollMode: false,
+              onToggleScrollMode: _noop,
+              sensitivity: latest,
+              onSensitivityChanged: (v) => setState(() => latest = v),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('1.0x'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fast (1.0x)'), findsOneWidget);
+
+    await tester.drag(find.byType(Slider), const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(latest, greaterThan(0.1));
+    expect(find.text('Fast (1.0x)'), findsNothing);
+  });
+
+  testWidgets('FilesHeader clears TextField when searchQuery resets and FileActionSheet shows Open on Phone for local files', (tester) async {
+    var query = 'report';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => FilesHeader(
+              currentTab: FilesTab.pc,
+              onTabChanged: (_) => setState(() => query = ''),
+              searchQuery: query,
+              onSearchChanged: (v) => setState(() => query = v),
+              isMultiSelect: false,
+              onCancelMultiSelect: _noop,
+              onSelectAll: _noop,
+              onDeleteSelected: _noop,
+              onRefresh: _noop,
+              isConnected: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField), 'report');
+    await tester.pump();
+    expect(find.text('report'), findsOneWidget);
+
+    await tester.tap(find.text('Phone Saved'));
+    await tester.pumpAndSettle();
+    expect(find.text('report'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: FileActionSheet(
+            file: const RemoteFileEntry(
+              id: '/tmp/notes.txt',
+              name: 'notes.txt',
+              type: FileType.document,
+              size: '1 KB',
+              modified: '2026-12-11',
+              path: '/tmp/notes.txt',
+            ),
+            isPhoneFile: true,
+            onOpen: _noop,
+            onFavorite: _noop,
+            onRename: _noop,
+            onDetails: _noop,
+            onDelete: _noop,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Open on Phone'), findsOneWidget);
+    expect(find.text('Open on PC'), findsNothing);
   });
 }
 

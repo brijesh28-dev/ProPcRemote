@@ -2,15 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
+import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/screenshot_dialog.dart';
 import '../../settings/settings_viewmodel.dart';
 import '../controls_viewmodel.dart';
 
 Future<void> confirmAndExecuteCommand(
   BuildContext context,
   WidgetRef ref,
-  MockCommand cmd,
+  ControlCommand cmd,
 ) async {
+  if (!ref.read(networkServiceProvider).isConnected) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect to PC before sending commands')),
+      );
+    }
+    return;
+  }
+
   final settings = ref.read(settingsViewModelProvider);
   final p = context.palette;
 
@@ -43,26 +54,35 @@ Future<void> confirmAndExecuteCommand(
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
+  }
 
-    if (settings.biometricEnabled) {
-      final ok = await ref
-          .read(biometricAuthProvider)
-          .authenticate(reason: 'Confirm ${cmd.name}');
-      if (!ok) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Authentication required for ${cmd.name}')),
-          );
-        }
-        return;
+  if (cmd.isDangerous && settings.biometricEnabled) {
+    final ok = await ref
+        .read(biometricAuthProvider)
+        .authenticate(reason: 'Confirm ${cmd.name}');
+    if (!ok) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Authentication required for ${cmd.name}')),
+        );
       }
+      return;
     }
   }
 
   if (settings.hapticFeedback) HapticFeedback.lightImpact();
-  ref.read(controlsViewModelProvider.notifier).executeCommand(cmd);
-  if (settings.commandFeedback && context.mounted) {
+  if (cmd.id == 'cmd_screenshot') {
+    ref.read(controlsViewModelProvider.notifier).recordCommandActivity(cmd);
+    if (!context.mounted) return;
+    await showPcScreenshotDialog(context, ref);
+    return;
+  }
+  final err = await ref.read(controlsViewModelProvider.notifier).executeCommand(cmd);
+  if (!context.mounted) return;
+  if (err != null) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+  } else if (settings.commandFeedback) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Sent: ${cmd.name}'),
@@ -73,8 +93,8 @@ Future<void> confirmAndExecuteCommand(
 }
 
 class FavoritesStrip extends StatelessWidget {
-  final List<MockCommand> favorites;
-  final Function(MockCommand) onExecute;
+  final List<ControlCommand> favorites;
+  final Function(ControlCommand) onExecute;
 
   const FavoritesStrip({
     super.key,

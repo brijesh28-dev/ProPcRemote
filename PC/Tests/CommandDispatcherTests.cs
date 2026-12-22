@@ -4,28 +4,23 @@ using System.Threading.Tasks;
 
 namespace ProPcRemote.Tests
 {
-    public class CommandDispatcherTests : IDisposable
+    public class CommandDispatcherTests
     {
-        public void Dispose()
-        {
-            CommandDispatcher.SafeModeEnabled = false;
-            CommandDispatcher.AllowInput = true;
-            CommandDispatcher.AllowFileAccess = true;
-            CommandDispatcher.AllowPowerControls = true;
-        }
-
         [Fact]
         public async Task SafeMode_BlocksShellPowerAndFileMutations()
         {
+            var policy = new ProPcRemote.Backend.InMemoryRemotePolicyStore(
+                new ProPcRemote.Backend.RemotePolicySnapshot(SafeModeEnabled: true));
             var responses = new ConcurrentBag<(string Client, string Msg)>();
-            using var dispatcher = new CommandDispatcher((c, m) => responses.Add((c, m)));
-            CommandDispatcher.SafeModeEnabled = true;
+            using var dispatcher = new CommandDispatcher((c, m) => responses.Add((c, m)), policy);
 
             dispatcher.Dispatch("c1", "REQ:1:CMD:Shutdown");
             dispatcher.Dispatch("c1", "REQ:2:CMD:CommandPrompt");
             dispatcher.Dispatch("c1", "REQ:3:CMD:PowerShell");
             dispatcher.Dispatch("c1", "REQ:4:FILE:DELETE:C:\\Temp\\foo.txt");
             dispatcher.Dispatch("c1", "REQ:5:APP:KILL:999999");
+            dispatcher.Dispatch("c1", "REQ:6:MOUSE:LCLICK");
+            dispatcher.Dispatch("c1", "REQ:7:KEY:TYPE:powershell");
 
             await Task.Delay(250);
 
@@ -34,15 +29,43 @@ namespace ProPcRemote.Tests
             Assert.Contains(responses, r => r.Msg.StartsWith("RSP:3:BLOCKED:SAFE_MODE"));
             Assert.Contains(responses, r => r.Msg.StartsWith("RSP:4:BLOCKED:SAFE_MODE"));
             Assert.Contains(responses, r => r.Msg.StartsWith("RSP:5:BLOCKED:SAFE_MODE"));
+            Assert.Contains(responses, r => r.Msg.StartsWith("RSP:6:BLOCKED:SAFE_MODE"));
+            Assert.Contains(responses, r => r.Msg.StartsWith("RSP:7:BLOCKED:SAFE_MODE"));
+        }
+
+        [Fact]
+        public async Task PerDevicePermissions_GuestMediaOnly_BlocksInputFilesAppsPower_AllowsMedia()
+        {
+            var policy = new ProPcRemote.Backend.InMemoryRemotePolicyStore(
+                new ProPcRemote.Backend.RemotePolicySnapshot(SafeModeEnabled: false, AllowInput: true));
+            var responses = new ConcurrentBag<string>();
+            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m), policy);
+            dispatcher.SetClientPermissions("guest1", DevicePermissions.GuestMediaOnly);
+
+            dispatcher.Dispatch("guest1", "REQ:1:MOUSE:LCLICK");
+            dispatcher.Dispatch("guest1", "REQ:2:KEY:TYPE:calc");
+            dispatcher.Dispatch("guest1", "REQ:3:FILE:INBOX");
+            dispatcher.Dispatch("guest1", "REQ:4:APP:LAUNCH:notepad");
+            dispatcher.Dispatch("guest1", "REQ:5:CMD:Shutdown");
+            dispatcher.Dispatch("guest1", "REQ:6:CMD:PlayPause");
+
+            await Task.Delay(250);
+
+            Assert.Contains(responses, r => r.StartsWith("RSP:1:BLOCKED:PERMISSION_DENIED"));
+            Assert.Contains(responses, r => r.StartsWith("RSP:2:BLOCKED:PERMISSION_DENIED"));
+            Assert.Contains(responses, r => r.StartsWith("RSP:3:BLOCKED:PERMISSION_DENIED"));
+            Assert.Contains(responses, r => r.StartsWith("RSP:4:BLOCKED:PERMISSION_DENIED"));
+            Assert.Contains(responses, r => r.StartsWith("RSP:5:BLOCKED:PERMISSION_DENIED"));
+            Assert.Contains(responses, r => r.StartsWith("RSP:6:OK"));
         }
 
         [Fact]
         public async Task FireAndForgetInput_DoesNotEmitRspOkSpam_WhileReqEmitsCorrelatedReply()
         {
+            var policy = new ProPcRemote.Backend.InMemoryRemotePolicyStore(
+                new ProPcRemote.Backend.RemotePolicySnapshot(AllowInput: true));
             var responses = new ConcurrentBag<string>();
-            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m));
-            CommandDispatcher.AllowInput = false; // test blocked reply on REQ, and silent drop without REQ? Wait: if allowed, no spam!
-            CommandDispatcher.AllowInput = true;
+            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m), policy);
 
             // Fire-and-forget MOUSE:MOVE should NOT send RSP:OK back
             dispatcher.Dispatch("c1", "MOUSE:MOVE:0:0");
@@ -57,11 +80,13 @@ namespace ProPcRemote.Tests
         [Fact]
         public async Task PolicyFlags_BlockInputAndFilesWhenDisabled()
         {
+            var policy = new ProPcRemote.Backend.InMemoryRemotePolicyStore(
+                new ProPcRemote.Backend.RemotePolicySnapshot(
+                    AllowInput: false,
+                    AllowFileAccess: false,
+                    AllowPowerControls: false));
             var responses = new ConcurrentBag<string>();
-            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m));
-            CommandDispatcher.AllowInput = false;
-            CommandDispatcher.AllowFileAccess = false;
-            CommandDispatcher.AllowPowerControls = false;
+            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m), policy);
 
             dispatcher.Dispatch("c1", "REQ:10:MOUSE:LCLICK");
             dispatcher.Dispatch("c1", "REQ:11:FILE:LIST:C:\\");
@@ -113,6 +138,43 @@ namespace ProPcRemote.Tests
             finally
             {
                 try { System.IO.Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public async Task DisplayProcessPowerAndTelemetryExtensions_AreSupported()
+        {
+            var responses = new ConcurrentBag<string>();
+            using var dispatcher = new CommandDispatcher((_, m) => responses.Add(m));
+
+            dispatcher.Dispatch("c1", "REQ:30:GET:DISPLAYS");
+            dispatcher.Dispatch("c1", "REQ:31:GET:PROCESSES");
+            dispatcher.Dispatch("c1", "REQ:32:SET:DISPLAY:\\\\.\\DISPLAY1");
+            await Task.Delay(300);
+
+            Assert.Contains(responses, m => m.StartsWith("RSP:30:DISPLAYS:["));
+            Assert.Contains(responses, m => m.StartsWith("RSP:31:PROCESSES:["));
+            Assert.Contains(responses, m => m.Trim() == "RSP:32:OK");
+
+            Assert.NotNull(SystemController.ResolvePowerPlanGuid("Saver"));
+            Assert.NotNull(SystemController.ResolvePowerPlanGuid("Balanced"));
+            Assert.NotNull(SystemController.ResolvePowerPlanGuid("Performance"));
+
+            Assert.True(KeyboardController.CanResolveChordKey("/"));
+            Assert.True(KeyboardController.CanResolveChordKey("["));
+
+            string sysJson = SystemInfoProvider.GetInfoJson();
+            using var doc = System.Text.Json.JsonDocument.Parse(sysJson);
+            var root = doc.RootElement;
+            Assert.True(root.TryGetProperty("powerMode", out _));
+            Assert.True(root.TryGetProperty("cursorX", out _));
+            Assert.True(root.TryGetProperty("cursorY", out _));
+            Assert.True(root.TryGetProperty("isMediaPlaying", out _));
+            Assert.True(root.TryGetProperty("mediaTitle", out _));
+            Assert.True(root.TryGetProperty("mediaArtist", out _));
+            if (root.TryGetProperty("drives", out var drives) && drives.GetArrayLength() > 0)
+            {
+                Assert.True(drives[0].TryGetProperty("label", out _));
             }
         }
     }

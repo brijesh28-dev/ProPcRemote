@@ -3,8 +3,8 @@ import '../../../core/theme/app_colors.dart';
 import '../touchpad_viewmodel.dart';
 
 class QuickShortcutStrip extends StatelessWidget {
-  final List<MockShortcut> shortcuts;
-  final Function(MockShortcut) onTap;
+  final List<QuickShortcut> shortcuts;
+  final Function(QuickShortcut) onTap;
 
   const QuickShortcutStrip({
     super.key,

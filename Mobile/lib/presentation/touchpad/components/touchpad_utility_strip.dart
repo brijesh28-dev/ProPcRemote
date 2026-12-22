@@ -44,6 +44,7 @@ class TouchpadUtilityStrip extends StatelessWidget {
           const Spacer(),
           GestureDetector(
             onTap: () {
+              var sheetSensitivity = sensitivity.clamp(0.0, 1.0);
               showModalBottomSheet(
                 context: context,
                 backgroundColor: p.surface,
@@ -77,20 +78,21 @@ class TouchpadUtilityStrip extends StatelessWidget {
                             ),
                             Expanded(
                               child: Slider(
-                                value: sensitivity.clamp(0.0, 1.0),
+                                value: sheetSensitivity,
                                 min: 0.0,
                                 max: 1.0,
                                 divisions: 10,
                                 activeColor: p.primary,
                                 inactiveColor: p.borderStrong,
                                 onChanged: (val) {
+                                  sheetSensitivity = val;
                                   onSensitivityChanged(val);
                                   setSheetState(() {});
                                 },
                               ),
                             ),
                             Text(
-                              'Fast (${(1.0 + sensitivity * 3.0).toStringAsFixed(1)}x)',
+                              'Fast (${(1.0 + sheetSensitivity * 3.0).toStringAsFixed(1)}x)',
                               style: TextStyle(
                                 color: p.textMuted,
                                 fontSize: 12,

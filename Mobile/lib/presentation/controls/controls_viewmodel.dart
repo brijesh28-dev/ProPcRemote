@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/custom_macro.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/network_service.dart';
 
@@ -18,7 +20,7 @@ class ControlCategory {
   });
 }
 
-class MockCommand {
+class ControlCommand {
   final String id;
   final String name;
   final IconData icon;
@@ -26,7 +28,7 @@ class MockCommand {
   final bool isFavorite;
   final bool isDangerous;
 
-  const MockCommand({
+  const ControlCommand({
     required this.id,
     required this.name,
     required this.icon,
@@ -35,8 +37,8 @@ class MockCommand {
     this.isDangerous = false,
   });
 
-  MockCommand copyWith({bool? isFavorite}) {
-    return MockCommand(
+  ControlCommand copyWith({bool? isFavorite}) {
+    return ControlCommand(
       id: id,
       name: name,
       icon: icon,
@@ -67,7 +69,7 @@ class ControlsState {
   final bool isConnected;
   final String searchQuery;
   final List<ControlCategory> categories;
-  final List<MockCommand> allCommands;
+  final List<ControlCommand> allCommands;
   final List<RecentCommand> recentCommands;
 
   // Audio/Media
@@ -80,14 +82,17 @@ class ControlsState {
   // Display & Toggles
   final double brightness;
   final String selectedDisplay;
-  final List<String> availableDisplays;
+  final List<DisplayInfo> availableDisplays;
   final bool nightLight;
   final bool safeMode;
   final String powerMode;
 
-  // Live PC Apps
+  // Live PC Apps & Processes
   final List<RemoteAppInfo> runningApps;
   final bool isLoadingApps;
+  final List<RemoteAppInfo> runningProcesses;
+  final bool isLoadingProcesses;
+  final List<CustomMacro> customMacros;
 
   const ControlsState({
     required this.pcName,
@@ -109,9 +114,12 @@ class ControlsState {
     this.powerMode = 'Balanced',
     this.runningApps = const [],
     this.isLoadingApps = false,
+    this.runningProcesses = const [],
+    this.isLoadingProcesses = false,
+    this.customMacros = CustomMacro.defaultPresets,
   });
 
-  List<MockCommand> get favoriteCommands =>
+  List<ControlCommand> get favoriteCommands =>
       allCommands.where((c) => c.isFavorite).toList(growable: false);
 
   ControlsState copyWith({
@@ -119,21 +127,25 @@ class ControlsState {
     bool? isConnected,
     String? searchQuery,
     List<ControlCategory>? categories,
-    List<MockCommand>? allCommands,
+    List<ControlCommand>? allCommands,
     List<RecentCommand>? recentCommands,
     bool? isPlaying,
     double? volume,
     bool? isMuted,
     String? songName,
     String? artistName,
+    bool clearMediaMeta = false,
     double? brightness,
     String? selectedDisplay,
-    List<String>? availableDisplays,
+    List<DisplayInfo>? availableDisplays,
     bool? nightLight,
     bool? safeMode,
     String? powerMode,
     List<RemoteAppInfo>? runningApps,
     bool? isLoadingApps,
+    List<RemoteAppInfo>? runningProcesses,
+    bool? isLoadingProcesses,
+    List<CustomMacro>? customMacros,
   }) {
     return ControlsState(
       pcName: pcName ?? this.pcName,
@@ -145,8 +157,8 @@ class ControlsState {
       isPlaying: isPlaying ?? this.isPlaying,
       volume: volume ?? this.volume,
       isMuted: isMuted ?? this.isMuted,
-      songName: songName ?? this.songName,
-      artistName: artistName ?? this.artistName,
+      songName: clearMediaMeta ? null : (songName ?? this.songName),
+      artistName: clearMediaMeta ? null : (artistName ?? this.artistName),
       brightness: brightness ?? this.brightness,
       selectedDisplay: selectedDisplay ?? this.selectedDisplay,
       availableDisplays: availableDisplays ?? this.availableDisplays,
@@ -155,21 +167,30 @@ class ControlsState {
       powerMode: powerMode ?? this.powerMode,
       runningApps: runningApps ?? this.runningApps,
       isLoadingApps: isLoadingApps ?? this.isLoadingApps,
+      runningProcesses: runningProcesses ?? this.runningProcesses,
+      isLoadingProcesses: isLoadingProcesses ?? this.isLoadingProcesses,
+      customMacros: customMacros ?? this.customMacros,
     );
   }
 }
 
 class ControlsViewModel extends Notifier<ControlsState> {
   static const _favoritesPrefKey = 'controls_favorite_ids';
+  static const _macrosPrefKey = 'controls_custom_macros_v1';
 
   @override
   ControlsState build() {
-    ref.listen(networkServiceProvider, (_, next) {
+    ref.listen(networkServiceProvider, (prev, next) {
+      final becameConnected = !(prev?.isConnected ?? false) && next.isConnected;
       _syncFromNetwork(next);
+      if (becameConnected) {
+        unawaited(refreshDisplays());
+      }
     });
 
     final prefs = ref.read(sharedPreferencesProvider);
     final savedFavs = prefs.getStringList(_favoritesPrefKey)?.toSet();
+    final savedMacros = CustomMacro.decodeList(prefs.getString(_macrosPrefKey));
 
     const defaultCategories = [
       ControlCategory(id: 'system', name: 'SYSTEM & POWER', description: 'Power, lock and session controls', icon: Icons.power_settings_new),
@@ -185,45 +206,50 @@ class ControlsViewModel extends Notifier<ControlsState> {
     ];
 
     final rawCommands = [
-      const MockCommand(id: 'cmd_lock', name: 'Lock PC', icon: Icons.lock, categoryId: 'system', isFavorite: true),
-      const MockCommand(id: 'cmd_sleep', name: 'Sleep', icon: Icons.nightlight_round, categoryId: 'system', isDangerous: true),
-      const MockCommand(id: 'cmd_restart', name: 'Restart', icon: Icons.restart_alt, categoryId: 'system', isDangerous: true),
-      const MockCommand(id: 'cmd_shutdown', name: 'Shutdown', icon: Icons.power_settings_new, categoryId: 'system', isDangerous: true),
+      const ControlCommand(id: 'cmd_lock', name: 'Lock PC', icon: Icons.lock, categoryId: 'system', isFavorite: true),
+      const ControlCommand(id: 'cmd_sleep', name: 'Sleep', icon: Icons.nightlight_round, categoryId: 'system', isDangerous: true),
+      const ControlCommand(id: 'cmd_restart', name: 'Restart', icon: Icons.restart_alt, categoryId: 'system', isDangerous: true),
+      const ControlCommand(id: 'cmd_shutdown', name: 'Shutdown', icon: Icons.power_settings_new, categoryId: 'system', isDangerous: true),
 
-      const MockCommand(id: 'cmd_win_min_all', name: 'Minimize All', icon: Icons.minimize, categoryId: 'windows'),
-      const MockCommand(id: 'cmd_win_close', name: 'Close Current', icon: Icons.close, categoryId: 'windows'),
-      const MockCommand(id: 'cmd_win_task_view', name: 'Task View', icon: Icons.view_agenda, categoryId: 'windows'),
+      const ControlCommand(id: 'cmd_win_min_all', name: 'Minimize All', icon: Icons.minimize, categoryId: 'windows'),
+      const ControlCommand(id: 'cmd_win_minimize', name: 'Minimize Window', icon: Icons.keyboard_arrow_down_rounded, categoryId: 'windows'),
+      const ControlCommand(id: 'cmd_win_maximize', name: 'Maximize / Restore', icon: Icons.crop_square_rounded, categoryId: 'windows'),
+      const ControlCommand(id: 'cmd_win_close', name: 'Close Current', icon: Icons.close, categoryId: 'windows'),
+      const ControlCommand(id: 'cmd_win_task_view', name: 'Task View', icon: Icons.view_agenda, categoryId: 'windows'),
 
-      const MockCommand(id: 'cmd_inp_copy', name: 'Copy (Ctrl+C)', icon: Icons.copy, categoryId: 'input'),
-      const MockCommand(id: 'cmd_inp_paste', name: 'Paste (Ctrl+V)', icon: Icons.paste, categoryId: 'input'),
-      const MockCommand(id: 'cmd_inp_esc', name: 'Escape', icon: Icons.keyboard_return, categoryId: 'input'),
+      const ControlCommand(id: 'cmd_inp_copy', name: 'Copy (Ctrl+C)', icon: Icons.copy, categoryId: 'input'),
+      const ControlCommand(id: 'cmd_inp_paste', name: 'Paste (Ctrl+V)', icon: Icons.paste, categoryId: 'input'),
+      const ControlCommand(id: 'cmd_inp_esc', name: 'Escape', icon: Icons.keyboard_return, categoryId: 'input'),
 
-      const MockCommand(id: 'cmd_volume_up', name: 'Volume Up', icon: Icons.volume_up, categoryId: 'audio', isFavorite: true),
-      const MockCommand(id: 'cmd_volume_dn', name: 'Volume Down', icon: Icons.volume_down, categoryId: 'audio'),
-      const MockCommand(id: 'cmd_mute', name: 'Mute', icon: Icons.volume_off, categoryId: 'audio'),
-      const MockCommand(id: 'cmd_play', name: 'Play / Pause', icon: Icons.play_circle_outline, categoryId: 'audio'),
-      const MockCommand(id: 'cmd_next', name: 'Next Track', icon: Icons.skip_next, categoryId: 'audio'),
-      const MockCommand(id: 'cmd_prev', name: 'Prev Track', icon: Icons.skip_previous, categoryId: 'audio'),
+      const ControlCommand(id: 'cmd_volume_up', name: 'Volume Up', icon: Icons.volume_up, categoryId: 'audio', isFavorite: true),
+      const ControlCommand(id: 'cmd_volume_dn', name: 'Volume Down', icon: Icons.volume_down, categoryId: 'audio'),
+      const ControlCommand(id: 'cmd_mute', name: 'Mute', icon: Icons.volume_off, categoryId: 'audio'),
+      const ControlCommand(id: 'cmd_play', name: 'Play / Pause', icon: Icons.play_circle_outline, categoryId: 'audio'),
+      const ControlCommand(id: 'cmd_next', name: 'Next Track', icon: Icons.skip_next, categoryId: 'audio'),
+      const ControlCommand(id: 'cmd_prev', name: 'Prev Track', icon: Icons.skip_previous, categoryId: 'audio'),
 
-      const MockCommand(id: 'cmd_disp_off', name: 'Turn Off Screen', icon: Icons.monitor, categoryId: 'display'),
+      const ControlCommand(id: 'cmd_disp_off', name: 'Turn Off Screen', icon: Icons.monitor, categoryId: 'display'),
 
-      const MockCommand(id: 'cmd_proc_kill_not_resp', name: 'Kill Unresponsive', icon: Icons.gavel, categoryId: 'processes', isDangerous: true),
-      const MockCommand(id: 'cmd_proc_taskmgr', name: 'Task Manager', icon: Icons.list_alt, categoryId: 'processes'),
+      const ControlCommand(id: 'cmd_proc_kill_not_resp', name: 'Kill Unresponsive', icon: Icons.gavel, categoryId: 'processes', isDangerous: true),
+      const ControlCommand(id: 'cmd_proc_taskmgr', name: 'Task Manager', icon: Icons.list_alt, categoryId: 'processes'),
 
-      const MockCommand(id: 'cmd_net_flush_dns', name: 'Flush DNS', icon: Icons.cleaning_services, categoryId: 'network'),
-      const MockCommand(id: 'cmd_net_wifi', name: 'Toggle Wi-Fi', icon: Icons.wifi, categoryId: 'network'),
-      const MockCommand(id: 'cmd_dev_bt', name: 'Toggle Bluetooth', icon: Icons.bluetooth, categoryId: 'network'),
+      const ControlCommand(id: 'cmd_net_flush_dns', name: 'Flush DNS', icon: Icons.cleaning_services, categoryId: 'network'),
+      const ControlCommand(id: 'cmd_net_wifi', name: 'Toggle Wi-Fi', icon: Icons.wifi, categoryId: 'network'),
+      const ControlCommand(id: 'cmd_dev_bt', name: 'Toggle Bluetooth', icon: Icons.bluetooth, categoryId: 'network'),
 
-      const MockCommand(id: 'cmd_screenshot', name: 'Screenshot', icon: Icons.camera_alt, categoryId: 'capture', isFavorite: true),
+      const ControlCommand(id: 'cmd_screenshot', name: 'Screenshot', icon: Icons.camera_alt, categoryId: 'capture', isFavorite: true),
 
-      const MockCommand(id: 'cmd_store_c', name: 'Open C: Drive', icon: Icons.folder, categoryId: 'storage'),
-      const MockCommand(id: 'cmd_store_recycle', name: 'Empty Recycle Bin', icon: Icons.delete_sweep, categoryId: 'storage', isDangerous: true),
-      const MockCommand(id: 'cmd_adv_cmd', name: 'Command Prompt', icon: Icons.terminal, categoryId: 'storage', isDangerous: true),
-      const MockCommand(id: 'cmd_adv_ps', name: 'PowerShell', icon: Icons.code, categoryId: 'storage', isDangerous: true),
+      const ControlCommand(id: 'cmd_store_c', name: 'Open C: Drive', icon: Icons.folder, categoryId: 'storage'),
+      const ControlCommand(id: 'cmd_store_recycle', name: 'Empty Recycle Bin', icon: Icons.delete_sweep, categoryId: 'storage', isDangerous: true),
+      const ControlCommand(id: 'cmd_adv_cmd', name: 'Command Prompt', icon: Icons.terminal, categoryId: 'storage', isDangerous: true),
+      const ControlCommand(id: 'cmd_adv_ps', name: 'PowerShell', icon: Icons.code, categoryId: 'storage', isDangerous: true),
     ].map((c) => savedFavs != null ? c.copyWith(isFavorite: savedFavs.contains(c.id)) : c).toList(growable: false);
 
     final net = ref.read(networkServiceProvider);
     final t = net.telemetry;
+    if (net.isConnected) {
+      unawaited(Future.microtask(refreshDisplays));
+    }
     return ControlsState(
       pcName: t?.hostname.isNotEmpty == true ? t!.hostname : (net.connectedHost ?? 'Windows PC'),
       isConnected: net.isConnected,
@@ -231,19 +257,24 @@ class ControlsViewModel extends Notifier<ControlsState> {
       categories: defaultCategories,
       allCommands: rawCommands,
       recentCommands: const [],
-      isPlaying: false,
+      isPlaying: t?.isMediaPlaying ?? false,
+      songName: (t != null && t.mediaTitle.isNotEmpty) ? t.mediaTitle : null,
+      artistName: (t != null && t.mediaArtist.isNotEmpty) ? t.mediaArtist : null,
       volume: t != null && t.volumePercent >= 0 ? t.volumePercent / 100.0 : 0.5,
       isMuted: t?.isMuted ?? false,
       brightness: t != null && t.brightness >= 0 ? t.brightness / 100.0 : 0.75,
       selectedDisplay: 'Primary',
-      availableDisplays: const ['Primary'],
+      availableDisplays: const [DisplayInfo(id: 'Primary', name: 'Primary', isPrimary: true)],
       nightLight: t?.nightLight ?? false,
+      powerMode: t?.powerMode ?? 'Balanced',
       safeMode: t?.safeMode ?? false,
+      customMacros: savedMacros,
     );
   }
 
   void _syncFromNetwork(NetworkState next) {
     final t = next.telemetry;
+    final hasTitle = t != null && t.mediaTitle.isNotEmpty;
     state = state.copyWith(
       isConnected: next.isConnected,
       pcName: t?.hostname.isNotEmpty == true ? t!.hostname : (next.connectedHost ?? state.pcName),
@@ -251,6 +282,11 @@ class ControlsViewModel extends Notifier<ControlsState> {
       isMuted: t?.isMuted ?? state.isMuted,
       brightness: t != null && t.brightness >= 0 ? t.brightness / 100.0 : state.brightness,
       nightLight: t?.nightLight ?? state.nightLight,
+      powerMode: t?.powerMode ?? state.powerMode,
+      isPlaying: t?.isMediaPlaying ?? state.isPlaying,
+      songName: hasTitle ? t.mediaTitle : null,
+      artistName: hasTitle && t.mediaArtist.isNotEmpty ? t.mediaArtist : null,
+      clearMediaMeta: t != null && !hasTitle,
       safeMode: t?.safeMode ?? state.safeMode,
     );
   }
@@ -272,6 +308,8 @@ class ControlsViewModel extends Notifier<ControlsState> {
     'cmd_restart': 'Restart',
     'cmd_shutdown': 'Shutdown',
     'cmd_win_min_all': 'MinimizeAll',
+    'cmd_win_minimize': 'MinimizeWindow',
+    'cmd_win_maximize': 'MaximizeWindow',
     'cmd_win_close': 'CloseWindow',
     'cmd_win_task_view': 'TaskView',
     'cmd_inp_copy': 'Copy',
@@ -296,12 +334,33 @@ class ControlsViewModel extends Notifier<ControlsState> {
     'cmd_adv_ps': 'PowerShell',
   };
 
-  void executeCommand(MockCommand cmd) {
+  Future<String?> executeCommand(ControlCommand cmd) async {
     final pcCmd = _cmdMap[cmd.id];
-    if (pcCmd != null) {
-      ref.read(networkServiceProvider.notifier).sendRaw('CMD:$pcCmd');
+    if (pcCmd == null) {
+      recordCommandActivity(cmd, success: false);
+      return 'Unsupported command.';
     }
+    if (!ref.read(networkServiceProvider).isConnected) {
+      return 'Connect to PC before sending commands.';
+    }
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:$pcCmd');
+    final err = _formatCommandError(rsp);
+    recordCommandActivity(cmd, success: err == null);
+    return err;
+  }
 
+  static String? _formatCommandError(String? rsp) {
+    if (rsp == null) return 'No response from PC.';
+    if (rsp == 'OK') return null;
+    if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
+    if (rsp == 'BLOCKED:POWER_DISABLED') return 'Power controls are disabled on PC.';
+    if (rsp == 'BLOCKED:INPUT_DISABLED') return 'Remote input is disabled on PC.';
+    if (rsp.startsWith('BLOCKED:')) return 'Blocked by PC policy ($rsp).';
+    if (rsp.startsWith('ERROR:')) return 'PC action failed (${rsp.substring(6)}).';
+    return rsp;
+  }
+
+  void recordCommandActivity(ControlCommand cmd, {bool success = true}) {
     final now = ref.read(clockProvider).now();
     final timeStr =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -309,7 +368,7 @@ class ControlsViewModel extends Notifier<ControlsState> {
       commandName: cmd.name,
       icon: cmd.icon,
       time: timeStr,
-      success: pcCmd != null,
+      success: success,
     );
     state = state.copyWith(
       recentCommands: [newRecent, ...state.recentCommands].take(10).toList(growable: false),
@@ -317,22 +376,32 @@ class ControlsViewModel extends Notifier<ControlsState> {
   }
 
   void togglePlayPause() {
+    if (!state.isConnected) return;
     state = state.copyWith(isPlaying: !state.isPlaying);
     _sendCmd('PlayPause');
   }
 
-  void skipPrev() => _sendCmd('PrevTrack');
-  void skipNext() => _sendCmd('NextTrack');
+  void skipPrev() {
+    if (!state.isConnected) return;
+    _sendCmd('PrevTrack');
+  }
+
+  void skipNext() {
+    if (!state.isConnected) return;
+    _sendCmd('NextTrack');
+  }
 
   void setVolume(double val) => state = state.copyWith(volume: val.clamp(0.0, 1.0));
 
   void commitVolume(double val) {
     final clamped = val.clamp(0.0, 1.0);
     state = state.copyWith(volume: clamped);
+    if (!state.isConnected) return;
     sendRaw('SET:VOLUME:${(clamped * 100).round()}');
   }
 
   void toggleMute() {
+    if (!state.isConnected) return;
     final nextMute = !state.isMuted;
     state = state.copyWith(isMuted: nextMute);
     sendRaw('SET:MUTE:${nextMute ? '1' : '0'}');
@@ -343,28 +412,63 @@ class ControlsViewModel extends Notifier<ControlsState> {
   void commitBrightness(double val) {
     final clamped = val.clamp(0.0, 1.0);
     state = state.copyWith(brightness: clamped);
+    if (!state.isConnected) return;
     sendRaw('SET:BRIGHTNESS:${(clamped * 100).round()}');
   }
 
-  void turnOffDisplay() => _sendCmd('TurnOffDisplay');
+  void turnOffDisplay() {
+    if (!state.isConnected) return;
+    _sendCmd('TurnOffDisplay');
+  }
 
-  void selectDisplay(String display) => state = state.copyWith(selectedDisplay: display);
+  void selectDisplay(String displayId) {
+    state = state.copyWith(selectedDisplay: displayId);
+    if (!state.isConnected) return;
+    sendRaw('SET:DISPLAY:$displayId');
+  }
 
-  void toggleBluetooth() => _sendCmd('ToggleBluetooth');
-  void toggleWifi() => _sendCmd('ToggleWifi');
+  Future<void> refreshDisplays() async {
+    try {
+      final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:DISPLAYS');
+      if (!ref.mounted || raw == null || raw.isEmpty || raw.startsWith('ERROR:') || raw.startsWith('BLOCKED:')) {
+        return;
+      }
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final displays = decoded
+          .whereType<Map<String, dynamic>>()
+          .map(DisplayInfo.fromJson)
+          .toList(growable: false);
+      if (displays.isNotEmpty) {
+        final hasCurrent = displays.any((d) => d.id == state.selectedDisplay);
+        final primary = displays.where((d) => d.isPrimary).firstOrNull ?? displays.first;
+        state = state.copyWith(
+          availableDisplays: displays,
+          selectedDisplay: hasCurrent ? state.selectedDisplay : primary.id,
+        );
+      }
+    } catch (_) {}
+  }
+
+  void toggleBluetooth() {
+    if (!state.isConnected) return;
+    _sendCmd('ToggleBluetooth');
+  }
+
+  void toggleWifi() {
+    if (!state.isConnected) return;
+    _sendCmd('ToggleWifi');
+  }
 
   void toggleNightLight() {
+    if (!state.isConnected) return;
     state = state.copyWith(nightLight: !state.nightLight);
     _sendCmd('ToggleNightLight');
   }
 
   void setPowerMode(String mode) {
+    if (!state.isConnected) return;
     state = state.copyWith(powerMode: mode);
     sendRaw('CMD:SetPowerMode|$mode');
-  }
-
-  Future<String?> fetchScreenshotBase64() async {
-    return await ref.read(networkServiceProvider.notifier).sendQuery('GET:SCREENSHOT');
   }
 
   Future<void> refreshRunningApps() async {
@@ -372,7 +476,7 @@ class ControlsViewModel extends Notifier<ControlsState> {
     try {
       final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:APPS');
       if (!ref.mounted) return;
-      if (raw != null && raw.isNotEmpty) {
+      if (raw != null && raw.isNotEmpty && !raw.startsWith('ERROR:') && !raw.startsWith('BLOCKED:')) {
         final decoded = jsonDecode(raw) as List<dynamic>;
         final apps = decoded
             .whereType<Map<String, dynamic>>()
@@ -387,17 +491,108 @@ class ControlsViewModel extends Notifier<ControlsState> {
     }
   }
 
-  void focusApp(int pid) => sendRaw('APP:FOCUS:$pid');
-  void closeApp(int pid) => sendRaw('APP:CLOSE:$pid');
-  void killApp(int pid) => sendRaw('APP:KILL:$pid');
-  void launchApp(String key) => sendRaw('APP:LAUNCH:$key');
+  Future<void> refreshRunningProcesses() async {
+    state = state.copyWith(isLoadingProcesses: true);
+    try {
+      final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:PROCESSES');
+      if (!ref.mounted) return;
+      if (raw != null && raw.isNotEmpty && !raw.startsWith('ERROR:') && !raw.startsWith('BLOCKED:')) {
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        final procs = decoded
+            .whereType<Map<String, dynamic>>()
+            .map(RemoteAppInfo.fromJson)
+            .toList(growable: false);
+        state = state.copyWith(runningProcesses: procs, isLoadingProcesses: false);
+        return;
+      }
+    } catch (_) {}
+    if (ref.mounted) {
+      state = state.copyWith(isLoadingProcesses: false);
+    }
+  }
+
+  Future<String?> focusApp(int pid) => _runAppAction('APP:FOCUS:$pid');
+  Future<String?> minimizeApp(int pid) => _runAppAction('APP:MINIMIZE:$pid');
+  Future<String?> maximizeApp(int pid) => _runAppAction('APP:MAXIMIZE:$pid');
+
+  Future<String?> closeApp(int pid, {bool isProcessView = false}) async {
+    final err = await _runAppAction('APP:CLOSE:$pid');
+    if (err == null) {
+      if (isProcessView) {
+        unawaited(refreshRunningProcesses());
+      } else {
+        unawaited(refreshRunningApps());
+      }
+    }
+    return err;
+  }
+
+  Future<String?> killApp(int pid, {bool isProcessView = false}) async {
+    final err = await _runAppAction('APP:KILL:$pid');
+    if (err == null) {
+      if (isProcessView) {
+        unawaited(refreshRunningProcesses());
+      } else {
+        unawaited(refreshRunningApps());
+      }
+    }
+    return err;
+  }
+
+  Future<String?> launchApp(String key) => _runAppAction('APP:LAUNCH:$key');
+
+  Future<String?> _runAppAction(String query) async {
+    if (!ref.read(networkServiceProvider).isConnected) {
+      return 'Connect to PC first.';
+    }
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery(query);
+    if (rsp == null) return 'No response from PC.';
+    if (rsp == 'OK') return null;
+    if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
+    if (rsp.startsWith('BLOCKED:')) return 'Blocked by PC policy ($rsp).';
+    if (rsp.startsWith('ERROR:')) return 'PC action failed (${rsp.substring(6)}).';
+    return rsp;
+  }
 
   Future<String> getClipboard() async {
     return await ref.read(networkServiceProvider.notifier).sendQuery('GET:CLIPBOARD') ?? '';
   }
 
+  Future<String?> sendClipboardToPc(String text) async {
+    return await ref.read(networkServiceProvider.notifier).sendQuery('SET:CLIPBOARD:$text');
+  }
+
   Future<String> getSysInfo() async {
     return await ref.read(networkServiceProvider.notifier).sendQuery('GET:SYSINFO') ?? '';
+  }
+
+  void addCustomMacro(CustomMacro macro) {
+    final updated = [...state.customMacros, macro];
+    state = state.copyWith(customMacros: updated);
+    unawaited(ref.read(sharedPreferencesProvider).setString(_macrosPrefKey, CustomMacro.encodeList(updated)));
+  }
+
+  void deleteCustomMacro(String id) {
+    final updated = state.customMacros.where((m) => m.id != id).toList(growable: false);
+    state = state.copyWith(customMacros: updated);
+    unawaited(ref.read(sharedPreferencesProvider).setString(_macrosPrefKey, CustomMacro.encodeList(updated)));
+  }
+
+  Future<String?> runCustomMacro(CustomMacro macro) async {
+    if (!ref.read(networkServiceProvider).isConnected) {
+      return 'Connect to PC first.';
+    }
+    for (final step in macro.steps) {
+      if (!CustomMacro.isValidStep(step)) return 'Invalid macro step: $step';
+      final rsp = await ref.read(networkServiceProvider.notifier).sendQuery(step);
+      if (rsp == null) return 'No response during "${macro.label}".';
+      if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
+      if (rsp == 'BLOCKED:PERMISSION_DENIED') return 'Blocked by PC device permissions.';
+      if (rsp.startsWith('BLOCKED:') || rsp.startsWith('ERROR:')) {
+        return 'Macro step failed ($rsp).';
+      }
+    }
+    return null;
   }
 
   void sendRaw(String raw) => ref.read(networkServiceProvider.notifier).sendRaw(raw);

@@ -2,72 +2,102 @@ using System;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using NSec.Cryptography;
 
 namespace ProPcRemote
 {
     /// <summary>
-    /// Protocol v2 cryptography: X25519 key exchange + HKDF-SHA256 directional session keys +
-    /// AES-256-GCM with hybrid monotonic nonces and AAD binding + HMAC-SHA256 handshake confirmation.
+    /// Protocol v2 cryptography: native libsodium X25519 key exchange (NSec) + HKDF-SHA256
+    /// directional session keys + AES-256-GCM with hybrid monotonic nonces and AAD binding +
+    /// HMAC-SHA256 handshake confirmation.
     /// Wire packet layout: [nonce 12B (4B salt + 8B big-endian seq)][tag 16B][ciphertext NB]
     /// </summary>
     public sealed class CryptoService : IDisposable
     {
         private static readonly byte[] HkdfInfo = Encoding.UTF8.GetBytes("ProPcRemote-v2");
+        private static readonly byte[] HkdfInfoV3 = Encoding.UTF8.GetBytes("ProPcRemote-v3");
 
-        private readonly byte[] _privateKey = new byte[32];
-        private readonly byte[] _publicKey = new byte[32];
+        private readonly Key _key;
+        private readonly byte[] _publicKey;
         private readonly byte[] _txSalt = new byte[4];
+        private readonly object _rxLock = new();
         private AesGcm? _txGcm;
         private AesGcm? _rxGcm;
         private byte[]? _authMacKey;
         private bool _isServer;
         private long _txSeq;
         private long _rxSeq = -1;
+        private bool _disposed;
 
         public byte[] PublicKey => (byte[])_publicKey.Clone();
         public bool IsReady => _txGcm != null && _rxGcm != null;
 
-        public CryptoService()
+        public CryptoService(bool allowPrivateKeyExport = false)
         {
-            RandomNumberGenerator.Fill(_privateKey);
-            Clamp(_privateKey);
-            _publicKey = X25519ScalarMultBase(_privateKey);
+            var creation = new KeyCreationParameters
+            {
+                ExportPolicy = allowPrivateKeyExport
+                    ? KeyExportPolicies.AllowPlaintextArchiving
+                    : KeyExportPolicies.None
+            };
+            _key = Key.Create(KeyAgreementAlgorithm.X25519, creation);
+            _publicKey = _key.PublicKey.Export(KeyBlobFormat.RawPublicKey);
         }
 
         private CryptoService(byte[] existingPrivateKey)
         {
             if (existingPrivateKey == null || existingPrivateKey.Length != 32)
                 throw new ArgumentException("Expected 32-byte X25519 private key.", nameof(existingPrivateKey));
-            Buffer.BlockCopy(existingPrivateKey, 0, _privateKey, 0, 32);
-            Clamp(_privateKey);
-            _publicKey = X25519ScalarMultBase(_privateKey);
+
+            _key = Key.Import(
+                KeyAgreementAlgorithm.X25519,
+                existingPrivateKey,
+                KeyBlobFormat.RawPrivateKey,
+                new KeyCreationParameters { ExportPolicy = KeyExportPolicies.None });
+            _publicKey = _key.PublicKey.Export(KeyBlobFormat.RawPublicKey);
         }
 
         public static CryptoService CreateFromPrivateKey(byte[] privateKey) => new(privateKey);
 
-        public byte[] ExportPrivateKey() => (byte[])_privateKey.Clone();
+        public byte[] ExportPrivateKey()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _key.Export(KeyBlobFormat.RawPrivateKey);
+        }
 
         /// <summary>
         /// Derives directional AES-256-GCM keys and an HMAC-SHA256 handshake confirmation key via HKDF-SHA256.
         /// </summary>
         public void DeriveSessionKeys(byte[] peerEphemeralPublicKey, byte[] salt, bool isServer)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (peerEphemeralPublicKey == null || peerEphemeralPublicKey.Length != 32)
                 throw new ArgumentException("Expected 32-byte X25519 public key.", nameof(peerEphemeralPublicKey));
             if (salt == null || salt.Length == 0)
                 throw new ArgumentException("HKDF salt must be non-empty.", nameof(salt));
 
-            byte[] rawSecret = X25519ScalarMult(_privateKey, peerEphemeralPublicKey);
-            if (CryptographicOperations.FixedTimeEquals(rawSecret, stackalloc byte[32]))
-            {
-                CryptographicOperations.ZeroMemory(rawSecret);
-                throw new CryptographicException("Rejected low-order X25519 peer public key.");
-            }
-            byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA256, rawSecret, 96, salt, HkdfInfo);
-            CryptographicOperations.ZeroMemory(rawSecret);
-
+            PublicKey peerPub;
             try
             {
+                peerPub = NSec.Cryptography.PublicKey.Import(
+                    KeyAgreementAlgorithm.X25519,
+                    peerEphemeralPublicKey,
+                    KeyBlobFormat.RawPublicKey);
+            }
+            catch (FormatException ex)
+            {
+                throw new CryptographicException("Invalid X25519 peer public key.", ex);
+            }
+
+            using SharedSecret? sharedSecret = KeyAgreementAlgorithm.X25519.Agree(_key, peerPub);
+            if (sharedSecret == null)
+                throw new CryptographicException("Rejected low-order X25519 peer public key.");
+
+            byte[] okm = new byte[96];
+            try
+            {
+                KeyDerivationAlgorithm.HkdfSha256.DeriveBytes(sharedSecret, salt, HkdfInfo, okm);
+
                 var kM2P = okm.AsSpan(0, 32);
                 var kP2M = okm.AsSpan(32, 32);
                 var macKey = okm.AsSpan(64, 32);
@@ -83,12 +113,115 @@ namespace ProPcRemote
 
                 RandomNumberGenerator.Fill(_txSalt);
                 _txSeq = 0;
-                _rxSeq = -1;
+                lock (_rxLock)
+                    _rxSeq = -1;
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(okm);
             }
+        }
+
+        /// <summary>
+        /// Protocol v3 mutually authenticated key schedule (Noise-style ee || es || se):
+        /// mixes ephemeral-ephemeral, clientEphemeral-serverStatic, and clientStatic-serverEphemeral DH
+        /// into HKDF-SHA256(info="ProPcRemote-v3") and returns a 6-digit SAS verification code.
+        /// </summary>
+        public string DeriveSessionKeysV3(
+            CryptoService staticIdentity,
+            byte[] peerStaticPublicKey,
+            byte[] peerEphemeralPublicKey,
+            byte[] salt,
+            bool isServer)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (staticIdentity == null)
+                throw new ArgumentNullException(nameof(staticIdentity));
+            if (peerStaticPublicKey == null || peerStaticPublicKey.Length != 32)
+                throw new ArgumentException("Expected 32-byte X25519 static public key.", nameof(peerStaticPublicKey));
+            if (peerEphemeralPublicKey == null || peerEphemeralPublicKey.Length != 32)
+                throw new ArgumentException("Expected 32-byte X25519 ephemeral public key.", nameof(peerEphemeralPublicKey));
+            if (salt == null || salt.Length == 0)
+                throw new ArgumentException("HKDF salt must be non-empty.", nameof(salt));
+
+            byte[] ee = AgreeRawBytes(_key, peerEphemeralPublicKey);
+            byte[] es = isServer
+                ? AgreeRawBytes(staticIdentity._key, peerEphemeralPublicKey)
+                : AgreeRawBytes(_key, peerStaticPublicKey);
+            byte[] se = isServer
+                ? AgreeRawBytes(_key, peerStaticPublicKey)
+                : AgreeRawBytes(staticIdentity._key, peerEphemeralPublicKey);
+
+            byte[] ikm = new byte[96];
+            byte[] okm = new byte[100];
+            try
+            {
+                Buffer.BlockCopy(ee, 0, ikm, 0, 32);
+                Buffer.BlockCopy(es, 0, ikm, 32, 32);
+                Buffer.BlockCopy(se, 0, ikm, 64, 32);
+
+                HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, okm, salt, HkdfInfoV3);
+
+                var kM2P = okm.AsSpan(0, 32);
+                var kP2M = okm.AsSpan(32, 32);
+                var macKey = okm.AsSpan(64, 32);
+                uint sasNum = BinaryPrimitives.ReadUInt32BigEndian(okm.AsSpan(96, 4)) % 1_000_000u;
+
+                _txGcm?.Dispose();
+                _rxGcm?.Dispose();
+                if (_authMacKey != null) CryptographicOperations.ZeroMemory(_authMacKey);
+
+                _isServer = isServer;
+                _txGcm = new AesGcm(isServer ? kP2M : kM2P, 16);
+                _rxGcm = new AesGcm(isServer ? kM2P : kP2M, 16);
+                _authMacKey = macKey.ToArray();
+
+                RandomNumberGenerator.Fill(_txSalt);
+                _txSeq = 0;
+                lock (_rxLock)
+                    _rxSeq = -1;
+
+                return sasNum.ToString("D6");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(ee);
+                CryptographicOperations.ZeroMemory(es);
+                CryptographicOperations.ZeroMemory(se);
+                CryptographicOperations.ZeroMemory(ikm);
+                CryptographicOperations.ZeroMemory(okm);
+            }
+        }
+
+        private static byte[] AgreeRawBytes(Key localKey, byte[] peerPublicKeyBytes)
+        {
+            PublicKey peerPub;
+            try
+            {
+                peerPub = NSec.Cryptography.PublicKey.Import(
+                    KeyAgreementAlgorithm.X25519,
+                    peerPublicKeyBytes,
+                    KeyBlobFormat.RawPublicKey);
+            }
+            catch (FormatException ex)
+            {
+                throw new CryptographicException("Invalid X25519 peer public key.", ex);
+            }
+
+            var secretParams = new SharedSecretCreationParameters
+            {
+                ExportPolicy = KeyExportPolicies.AllowPlaintextArchiving
+            };
+            using SharedSecret? shared = KeyAgreementAlgorithm.X25519.Agree(localKey, peerPub, secretParams);
+            if (shared == null)
+                throw new CryptographicException("Rejected low-order X25519 peer public key.");
+
+            byte[] raw = shared.Export(SharedSecretBlobFormat.RawSharedSecret);
+            int nonZero = 0;
+            foreach (byte b in raw) nonZero |= b;
+            if (nonZero == 0)
+                throw new CryptographicException("Rejected all-zero X25519 shared secret.");
+            return raw;
         }
 
         public byte[] ComputeProof(string label, string transcript, byte[] secretBytes)
@@ -142,6 +275,33 @@ namespace ProPcRemote
             return output;
         }
 
+        /// <summary>
+        /// Authenticates and decrypts an incoming encrypted packet FIRST, then validates and advances
+        /// the monotonic receive sequence counter. Forged frames never mutate _rxSeq.
+        /// </summary>
+        public byte[] DecryptAndAcceptPacket(long seq, byte[] payload)
+        {
+            if (seq <= 0)
+                throw new CryptographicException("Sequence number must be positive.");
+
+            lock (_rxLock)
+            {
+                if (seq <= _rxSeq)
+                    throw new CryptographicException($"Replay or out-of-order sequence {seq} (last={_rxSeq}).");
+            }
+
+            byte[] plaintext = DecryptPacket(seq, payload);
+
+            lock (_rxLock)
+            {
+                if (seq <= _rxSeq)
+                    throw new CryptographicException($"Replay or out-of-order sequence {seq} (last={_rxSeq}).");
+                _rxSeq = seq;
+            }
+
+            return plaintext;
+        }
+
         public byte[] DecryptPacket(long seq, byte[] payload)
         {
             if (_rxGcm == null)
@@ -169,193 +329,23 @@ namespace ProPcRemote
 
         public bool ValidateRxSeq(long seq)
         {
-            if (seq <= _rxSeq) return false;
-            _rxSeq = seq;
-            return true;
+            lock (_rxLock)
+            {
+                if (seq <= _rxSeq) return false;
+                _rxSeq = seq;
+                return true;
+            }
         }
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             _txGcm?.Dispose();
             _rxGcm?.Dispose();
+            _key.Dispose();
             if (_authMacKey != null) CryptographicOperations.ZeroMemory(_authMacKey);
             CryptographicOperations.ZeroMemory(_txSalt);
-            CryptographicOperations.ZeroMemory(_privateKey);
-        }
-
-        // ─────────────────────────────────────────────────────────────────────
-        // RFC 7748 X25519 (Curve25519 Montgomery ladder)
-        // ─────────────────────────────────────────────────────────────────────
-
-        private static void Clamp(byte[] k)
-        {
-            k[0] &= 248;
-            k[31] &= 127;
-            k[31] |= 64;
-        }
-
-        private static byte[] X25519ScalarMultBase(byte[] scalar)
-        {
-            byte[] basePoint = new byte[32];
-            basePoint[0] = 9;
-            return X25519ScalarMult(scalar, basePoint);
-        }
-
-        private static byte[] X25519ScalarMult(byte[] scalar, byte[] uBytes)
-        {
-            byte[] k = (byte[])scalar.Clone();
-            Clamp(k);
-
-            long[] x1 = Unpack(uBytes);
-            long[] x2 = new long[16]; x2[0] = 1;
-            long[] z2 = new long[16];
-            long[] x3 = (long[])x1.Clone();
-            long[] z3 = new long[16]; z3[0] = 1;
-
-            long[] a = new long[16], b = new long[16], c = new long[16], d = new long[16];
-            long[] e = new long[16], f = new long[16];
-
-            int swap = 0;
-            for (int t = 254; t >= 0; t--)
-            {
-                int kt = (k[t >> 3] >> (t & 7)) & 1;
-                swap ^= kt;
-                CSwap(x2, x3, swap);
-                CSwap(z2, z3, swap);
-                swap = kt;
-
-                Add(a, x2, z2);
-                Sub(b, x2, z2);
-                Add(c, x3, z3);
-                Sub(d, x3, z3);
-                Mul(e, a, d);
-                Mul(f, c, b);
-                Add(a, e, f);
-                Sub(b, e, f);
-                Mul(x3, a, a);
-                Mul(z3, b, b);
-                Mul(z3, z3, x1);
-
-                Add(a, x2, z2);
-                Mul(a, a, a);
-                Sub(b, x2, z2);
-                Mul(b, b, b);
-                Sub(c, a, b);
-                Mul(x2, a, b);
-                Mul121665(d, c);
-                Add(d, d, a);
-                Mul(z2, c, d);
-            }
-
-            CSwap(x2, x3, swap);
-            CSwap(z2, z3, swap);
-
-            Invert(z2, z2);
-            Mul(x2, x2, z2);
-            return Pack(x2);
-        }
-
-        private static long[] Unpack(byte[] n)
-        {
-            long[] o = new long[16];
-            for (int i = 0; i < 16; i++)
-                o[i] = n[2 * i] + ((long)n[2 * i + 1] << 8);
-            o[15] &= 0x7fff;
-            return o;
-        }
-
-        private static byte[] Pack(long[] o)
-        {
-            long[] t = (long[])o.Clone();
-            Carry(t);
-            Carry(t);
-            Carry(t);
-
-            long[] m = new long[16];
-            for (int j = 0; j < 2; j++)
-            {
-                m[0] = t[0] - 0xffed;
-                for (int i = 1; i < 15; i++)
-                {
-                    m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
-                    m[i - 1] &= 0xffff;
-                }
-                m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
-                long b = (m[15] >> 16) & 1;
-                m[14] &= 0xffff;
-                CSwap(t, m, (int)(1 - b));
-            }
-
-            byte[] outBytes = new byte[32];
-            for (int i = 0; i < 16; i++)
-            {
-                outBytes[2 * i] = (byte)(t[i] & 0xff);
-                outBytes[2 * i + 1] = (byte)(t[i] >> 8);
-            }
-            return outBytes;
-        }
-
-        private static void CSwap(long[] p, long[] q, int b)
-        {
-            long c = ~(b - 1);
-            for (int i = 0; i < 16; i++)
-            {
-                long t = c & (p[i] ^ q[i]);
-                p[i] ^= t;
-                q[i] ^= t;
-            }
-        }
-
-        private static void Add(long[] o, long[] a, long[] b)
-        {
-            for (int i = 0; i < 16; i++) o[i] = a[i] + b[i];
-        }
-
-        private static void Sub(long[] o, long[] a, long[] b)
-        {
-            for (int i = 0; i < 16; i++) o[i] = a[i] - b[i];
-        }
-
-        private static void Mul121665(long[] o, long[] a)
-        {
-            long[] t = new long[31];
-            for (int i = 0; i < 16; i++) t[i] = a[i] * 121665;
-            Carry(t);
-            for (int i = 0; i < 16; i++) o[i] = t[i];
-        }
-
-        private static void Mul(long[] o, long[] a, long[] b)
-        {
-            long[] t = new long[31];
-            for (int i = 0; i < 16; i++)
-                for (int j = 0; j < 16; j++)
-                    t[i + j] += a[i] * b[j];
-            for (int i = 0; i < 15; i++) t[i] += 38 * t[i + 16];
-            for (int i = 0; i < 16; i++) o[i] = t[i];
-            Carry(o);
-            Carry(o);
-        }
-
-        private static void Carry(long[] o)
-        {
-            for (int i = 0; i < 16; i++)
-            {
-                o[i] += 1L << 16;
-                long c = o[i] >> 16;
-                o[(i + 1) * ((i < 15) ? 1 : 0)] += c - 1 + 37 * (c - 1) * ((i == 15) ? 1 : 0);
-                o[i] -= c << 16;
-            }
-        }
-
-        private static void Invert(long[] o, long[] i)
-        {
-            long[] c = (long[])i.Clone();
-            for (int a = 253; a >= 0; a--)
-            {
-                Mul(c, c, c);
-                if (a != 2 && a != 4) Mul(c, c, i);
-            }
-            Array.Copy(c, o, 16);
         }
     }
 }

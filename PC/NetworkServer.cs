@@ -9,11 +9,14 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
+using ProPcRemote.Backend;
+using ProPcRemote.Backend.Protocol;
 
 namespace ProPcRemote
 {
-    public sealed record PendingPairRequest(string DeviceId, string DeviceName, string RemoteIp);
+    public sealed record PendingPairRequest(string DeviceId, string DeviceName, string RemoteIp, string SasCode = "");
 
     public class NetworkServer
     {
@@ -24,34 +27,48 @@ namespace ProPcRemote
         internal const int MaxPreAuthLineBytes = 64 * 1024;
         internal const int MaxPostAuthLineBytes = 16 * 1024 * 1024;
         private const int MaxConcurrentPreAuth = 16;
-
-        public NetworkServer(int tcpPort = 45556, int discoveryPort = 45555, PairingService? pairingService = null)
-        {
-            _tcpPort = tcpPort;
-            _discoveryPort = discoveryPort;
-            _pairing = pairingService ?? new PairingService();
-        }
+        private const int MaxOutboundQueueFrames = 512;
 
         private CancellationTokenSource? _cts;
         private UdpClient? _udpServer;
+        private UdpClient? _udpBroadcastClient;
+        private readonly object _udpSendLock = new();
         private TcpListener? _tcpListener;
         private readonly SemaphoreSlim _preAuthGate = new(MaxConcurrentPreAuth, MaxConcurrentPreAuth);
 
-        // connId -> TcpClient, auth state, crypto, send lock, paired deviceId
         private readonly ConcurrentDictionary<string, TcpClient> _clients = new();
         private readonly ConcurrentDictionary<string, bool> _authenticated = new();
         private readonly ConcurrentDictionary<string, CryptoService> _cryptos = new();
         private readonly ConcurrentDictionary<string, object> _sendLocks = new();
+        private readonly ConcurrentDictionary<string, Channel<ReadOnlyMemory<byte>>> _txChannels = new();
+        private readonly ConcurrentDictionary<string, Channel<ReadOnlyMemory<byte>>> _bulkTxChannels = new();
         private readonly ConcurrentDictionary<string, string> _sessionDeviceIds = new();
 
         private CommandDispatcher? _dispatcher;
         private readonly PairingService _pairing;
+        private readonly IRemotePolicyStore _policy;
+        private readonly BackendServices _services;
         private System.Threading.Timer? _broadcastTimer;
+
+        public NetworkServer(
+            int tcpPort = 45556,
+            int discoveryPort = 45555,
+            PairingService? pairingService = null,
+            IRemotePolicyStore? policyStore = null,
+            BackendServices? services = null)
+        {
+            _tcpPort = tcpPort;
+            _discoveryPort = discoveryPort;
+            _policy = policyStore ?? new InMemoryRemotePolicyStore();
+            _services = services ?? BackendServices.CreateDefault(_policy);
+            _pairing = pairingService ?? new PairingService(null, null, err => Log($"Security store warning: {err}"));
+        }
 
         public TransferManager Transfers { get; } = new();
 
         public event Action<string>? OnLogMessage;
         public event Action<string>? OnClientConnected;
+        public event Action<string, string>? OnDeviceSessionConnected; // deviceName, remoteIp
         public event Action<string>? OnClientDisconnected;
         public event Action<string, string>? OnCommandReceived; // actionName, detail (for UI log)
         public event Action<string>? OnTelemetryReceived;       // raw JSON string
@@ -76,7 +93,7 @@ namespace ProPcRemote
             if (ips.Count == 0) ips.Add("127.0.0.1");
             if (_pairing.EnsureValidPin())
                 OnPinChanged?.Invoke(_pairing.CurrentPin);
-            return _pairing.BuildQrPayload(ips, ActiveTcpPort);
+            return _pairing.BuildQrPayload(ips, ActiveTcpPort, GetPrimaryMacAddress(), Dns.GetHostName());
         }
 
         public bool CheckPinExpiry()
@@ -112,10 +129,21 @@ namespace ProPcRemote
                 if (string.Equals(kv.Value, deviceId, StringComparison.Ordinal))
                 {
                     if (_clients.TryGetValue(kv.Key, out var c))
-                        try { c.Close(); } catch { }
+                        try { c.Close(); } catch (Exception ex) { Log($"Close revoked client failed: {ex.Message}"); }
                 }
             }
             Log($"Revoked device {deviceId}.");
+            return true;
+        }
+
+        public bool UpdateDevicePermissions(string deviceId, DevicePermissions permissions)
+        {
+            if (!_pairing.UpdateDevicePermissions(deviceId, permissions)) return false;
+            foreach (var kv in _sessionDeviceIds.ToArray())
+            {
+                if (string.Equals(kv.Value, deviceId, StringComparison.Ordinal))
+                    _dispatcher?.SetClientPermissions(kv.Key, permissions);
+            }
             return true;
         }
 
@@ -138,7 +166,7 @@ namespace ProPcRemote
         public async Task<IReadOnlyList<TransferItemSnapshot>> PushFileOffersAsync(IEnumerable<string> paths)
         {
             var results = new List<TransferItemSnapshot>();
-            if (!CommandDispatcher.AllowFileAccess)
+            if (!_policy.Current.AllowFileAccess)
             {
                 Log("File transfer policy disabled — cannot push files.");
                 return results;
@@ -148,7 +176,7 @@ namespace ProPcRemote
 
             foreach (var rawPath in paths)
             {
-                if (!SystemController.IsPathSafeForRead(rawPath, out string safePath))
+                if (!_services.FileSandbox.IsPathSafeForRead(rawPath, out string safePath))
                 {
                     Log($"Blocked outbound file offer: {rawPath}");
                     continue;
@@ -156,7 +184,7 @@ namespace ProPcRemote
                 var info = new FileInfo(safePath);
                 if (!info.Exists) continue;
 
-                string sha = await Task.Run(() => SystemController.ComputeFileSha256Hex(safePath));
+                string sha = await Task.Run(() => _services.FileSandbox.ComputeFileSha256Hex(safePath));
                 string transferId = $"pc_{Guid.NewGuid():N}"[..16];
                 var snap = Transfers.QueueOutboundOffer(transferId, safePath, info.Length, sha);
                 results.Add(snap);
@@ -186,7 +214,8 @@ namespace ProPcRemote
             if (EnableFirewallRules)
                 TryAddFirewallRules();
 
-            _dispatcher = new CommandDispatcher(SendToClient, msg => Log(msg), Transfers);
+            _dispatcher = new CommandDispatcher(SendToClient, _policy, _services, msg => Log(msg), Transfers);
+            _ = Task.Run(() => SystemController.CleanupStalePartFiles(_services.FileSandbox.ResolveReceiveInboxPath(), TimeSpan.FromHours(24)));
 
             if (EnableUdpDiscovery)
             {
@@ -206,12 +235,23 @@ namespace ProPcRemote
             _broadcastTimer?.Dispose();
             _cts?.Cancel();
             _udpServer?.Close();
+            lock (_udpSendLock)
+            {
+                try { _udpBroadcastClient?.Dispose(); } catch { }
+                _udpBroadcastClient = null;
+            }
             _tcpListener?.Stop();
+            foreach (var kv in _txChannels) { kv.Value.Writer.TryComplete(); }
+            _txChannels.Clear();
+            foreach (var kv in _bulkTxChannels) { kv.Value.Writer.TryComplete(); }
+            _bulkTxChannels.Clear();
             foreach (var kv in _clients) { try { kv.Value.Close(); } catch { } }
             _clients.Clear();
             _authenticated.Clear();
             _sendLocks.Clear();
             _sessionDeviceIds.Clear();
+            foreach (var kv in _cryptos) { try { kv.Value.Dispose(); } catch { } }
+            _cryptos.Clear();
             _dispatcher?.Dispose();
             Log("Server stopped.");
         }
@@ -235,25 +275,25 @@ namespace ProPcRemote
             string host = Dns.GetHostName();
             byte[] msg = Encoding.UTF8.GetBytes($"PROPC_HERE:{host}:{ActiveTcpPort}");
 
-            foreach (var ip in ips)
+            lock (_udpSendLock)
             {
+                _udpBroadcastClient ??= new UdpClient { EnableBroadcast = true };
+                foreach (var ip in ips)
+                {
+                    try
+                    {
+                        string broadcast = GetSubnetBroadcast(ip);
+                        _udpBroadcastClient.Send(msg, msg.Length, broadcast, _discoveryPort);
+                    }
+                    catch { }
+                }
+
                 try
                 {
-                    string broadcast = GetSubnetBroadcast(ip);
-                    using var sock = new UdpClient();
-                    sock.EnableBroadcast = true;
-                    sock.Send(msg, msg.Length, broadcast, _discoveryPort);
+                    _udpBroadcastClient.Send(msg, msg.Length, "255.255.255.255", _discoveryPort);
                 }
                 catch { }
             }
-
-            try
-            {
-                using var sock2 = new UdpClient();
-                sock2.EnableBroadcast = true;
-                sock2.Send(msg, msg.Length, "255.255.255.255", _discoveryPort);
-            }
-            catch { }
         }
 
         private string GetSubnetBroadcast(string ipStr)
@@ -265,7 +305,7 @@ namespace ProPcRemote
                     a.Address.AddressFamily == AddressFamily.InterNetwork &&
                     a.Address.ToString() == ipStr);
 
-            if (iface == null) return "255.255.255.255";
+            if (iface == null || iface.IPv4Mask == null) return "255.255.255.255";
 
             var ipBytes = iface.Address.GetAddressBytes();
             var maskBytes = iface.IPv4Mask.GetAddressBytes();
@@ -352,62 +392,77 @@ namespace ProPcRemote
             _authenticated[connId] = false;
             _sendLocks[connId] = new object();
 
+            var txChannel = Channel.CreateBounded<ReadOnlyMemory<byte>>(
+                new BoundedChannelOptions(MaxOutboundQueueFrames)
+                {
+                    SingleReader = true,
+                    FullMode = BoundedChannelFullMode.Wait,
+                });
+            var bulkTxChannel = Channel.CreateBounded<ReadOnlyMemory<byte>>(
+                new BoundedChannelOptions(MaxOutboundQueueFrames)
+                {
+                    SingleReader = true,
+                    FullMode = BoundedChannelFullMode.Wait,
+                });
+            _txChannels[connId] = txChannel;
+            _bulkTxChannels[connId] = bulkTxChannel;
+
             bool holdsPreAuthSlot = true;
             System.Threading.Timer? telemetryTimer = null;
+            using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             CryptoService? sessionCrypto = new CryptoService();
             byte[] serverNonce = RandomNumberGenerator.GetBytes(16);
             string serverNonceB64 = Convert.ToBase64String(serverNonce);
             string pcEphPubB64 = Convert.ToBase64String(sessionCrypto.PublicKey);
 
-            Log($"Device connecting: {remoteIp} — Protocol v2 challenge sent");
+            var stream = client.GetStream();
+            var outboundTask = ProcessOutboundAsync(
+                connId, client, stream, txChannel.Reader, bulkTxChannel.Reader, clientCts.Token);
+
+            Log($"Device connecting: {remoteIp} — Protocol v3 challenge sent");
             SendRawToClient(connId,
-                $"WELCOME2:{_pairing.PcIdentityPublicKeyBase64}:{pcEphPubB64}:{serverNonceB64}\n");
+                $"WELCOME3:{_pairing.PcIdentityPublicKeyBase64}:{pcEphPubB64}:{serverNonceB64}:v3,bin3,wol,clip\n");
 
             try
             {
-                var stream = client.GetStream();
-                using var lineStream = new MemoryStream(1024);
+                var demux = new MuxFrameDecoder(MaxPreAuthLineBytes, MaxPostAuthLineBytes);
+                var frames = new List<MuxFrame>(16);
                 byte[] buf = new byte[8192];
 
-                while (!token.IsCancellationRequested && client.Connected)
+                while (!clientCts.Token.IsCancellationRequested && client.Connected)
                 {
                     bool currentlyAuthed = _authenticated.TryGetValue(connId, out bool authedNow) && authedNow;
                     int maxLineBytes = currentlyAuthed ? MaxPostAuthLineBytes : MaxPreAuthLineBytes;
+                    demux.MaxTextLineBytes = maxLineBytes;
                     TimeSpan timeout = currentlyAuthed ? ReadIdleTimeout : PreAuthTimeout;
 
                     int n;
-                    using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(clientCts.Token))
                     {
                         readCts.CancelAfter(timeout);
                         n = await stream.ReadAsync(buf, 0, buf.Length, readCts.Token);
                     }
                     if (n == 0) break;
 
-                    int offset = 0;
-                    while (offset < n)
-                    {
-                        int nlIndex = Array.IndexOf(buf, (byte)'\n', offset, n - offset);
-                        int chunkLen = nlIndex >= 0 ? (nlIndex - offset) : (n - offset);
+                    frames.Clear();
+                    demux.Feed(buf.AsSpan(0, n), frames);
 
-                        if (lineStream.Length + chunkLen > maxLineBytes)
+                    foreach (var frame in frames)
+                    {
+                        bool isAuth = _authenticated.TryGetValue(connId, out bool authed) && authed;
+                        if (frame.IsBinary)
                         {
-                            Log($"Oversized frame (>{maxLineBytes}B) from {remoteIp} — dropping.");
-                            return;
+                            if (!isAuth)
+                            {
+                                Log($"Pre-auth binary frame rejected from {remoteIp}");
+                                return;
+                            }
+                            if (!await HandleAuthenticatedBinaryFrameAsync(frame.Sequence, frame.BinaryAeadPayload!, connId, remoteIp))
+                                return;
+                            continue;
                         }
 
-                        if (chunkLen > 0)
-                            lineStream.Write(buf, offset, chunkLen);
-
-                        if (nlIndex < 0)
-                            break;
-
-                        string line = Encoding.UTF8.GetString(lineStream.GetBuffer(), 0, (int)lineStream.Length).Trim();
-                        lineStream.SetLength(0);
-                        offset = nlIndex + 1;
-
-                        if (string.IsNullOrEmpty(line)) continue;
-
-                        bool isAuth = _authenticated.TryGetValue(connId, out bool authed) && authed;
+                        string line = frame.TextLine!;
                         if (!isAuth)
                         {
                             if (sessionCrypto == null ||
@@ -449,13 +504,20 @@ namespace ProPcRemote
                 if (holdsPreAuthSlot)
                     _preAuthGate.Release();
                 telemetryTimer?.Dispose();
+                clientCts.Cancel();
+                txChannel.Writer.TryComplete();
+                bulkTxChannel.Writer.TryComplete();
                 sessionCrypto?.Dispose();
                 bool wasAuthed = _authenticated.TryRemove(connId, out bool a) && a;
                 _clients.TryRemove(connId, out _);
+                _txChannels.TryRemove(connId, out _);
+                _bulkTxChannels.TryRemove(connId, out _);
                 _sendLocks.TryRemove(connId, out _);
                 _sessionDeviceIds.TryRemove(connId, out _);
+                _dispatcher?.ClearClientPermissions(connId);
                 if (_cryptos.TryRemove(connId, out var c)) c.Dispose();
                 try { client.Close(); } catch { }
+                try { await outboundTask; } catch { }
 
                 if (wasAuthed && !_authenticated.Values.Any(v => v))
                 {
@@ -484,12 +546,17 @@ namespace ProPcRemote
             if (_pairing.EnsureValidPin())
                 OnPinChanged?.Invoke(_pairing.CurrentPin);
 
-            if (line.StartsWith("AUTH2:", StringComparison.Ordinal))
+            bool isAuth3 = line.StartsWith("AUTH3:", StringComparison.Ordinal);
+            bool isAuth2 = !isAuth3 && line.StartsWith("AUTH2:", StringComparison.Ordinal);
+            if (isAuth3 || isAuth2)
             {
-                // Format: AUTH2:<devId>:<devName>:<mobileIdPub>:<mobileEphPub>:<clientNonce>:<authMode>:<proof>
-                // authMode: 0 = pair token reconnect, 1 = 6-digit PIN, 2 = 128-bit QR secret
-                var parts = line.Substring(6).Split(':', 7);
-                if (parts.Length == 7)
+                // AUTH2: AUTH2:<devId>:<devName>:<mobileIdPub>:<mobileEphPub>:<clientNonce>:<authMode>:<proof>
+                // AUTH3: AUTH3:<devId>:<devName>:<mobileIdPub>:<mobileEphPub>:<clientNonce>:<authMode>:<proof>:<caps>
+                var parts = isAuth3
+                    ? line.Substring(6).Split(':', 8)
+                    : line.Substring(6).Split(':', 7);
+                int expectedParts = isAuth3 ? 8 : 7;
+                if (parts.Length == expectedParts)
                 {
                     string deviceId = parts[0];
                     string deviceName = PairingService.SanitizeDeviceName(parts[1]);
@@ -498,6 +565,7 @@ namespace ProPcRemote
                     string clientNonceB64 = parts[4];
                     string authMode = parts[5];
                     string proofB64 = parts[6];
+                    string caps = isAuth3 ? parts[7].Trim() : "bin3";
 
                     try
                     {
@@ -511,21 +579,42 @@ namespace ProPcRemote
 
                         if (mobileIdPub.Length != 32 || mobileEphPub.Length != 32 ||
                             clientNonce.Length != 16 || clientProof.Length != 32)
-                            throw new ArgumentException("Invalid AUTH2 field length.");
+                            throw new ArgumentException("Invalid AUTH field length.");
 
                         byte[] salt = new byte[serverNonce.Length + clientNonce.Length];
                         Buffer.BlockCopy(serverNonce, 0, salt, 0, serverNonce.Length);
                         Buffer.BlockCopy(clientNonce, 0, salt, serverNonce.Length, clientNonce.Length);
 
-                        sessionCrypto.DeriveSessionKeys(mobileEphPub, salt, isServer: true);
-                        string transcript = PairingService.BuildAuthTranscript(
-                            deviceId,
-                            mobileIdPubB64,
-                            _pairing.PcIdentityPublicKeyBase64,
-                            pcEphPubB64,
-                            mobileEphPubB64,
-                            serverNonceB64,
-                            clientNonceB64);
+                        string sasCode = string.Empty;
+                        string transcript;
+                        if (isAuth3)
+                        {
+                            sasCode = sessionCrypto.DeriveSessionKeysV3(
+                                _pairing.IdentityCrypto, mobileIdPub, mobileEphPub, salt, isServer: true);
+                            transcript = PairingService.BuildAuthTranscriptV3(
+                                caps,
+                                authMode,
+                                deviceId,
+                                deviceName,
+                                _pairing.PcIdentityPublicKeyBase64,
+                                mobileIdPubB64,
+                                pcEphPubB64,
+                                mobileEphPubB64,
+                                serverNonceB64,
+                                clientNonceB64);
+                        }
+                        else
+                        {
+                            sessionCrypto.DeriveSessionKeys(mobileEphPub, salt, isServer: true);
+                            transcript = PairingService.BuildAuthTranscript(
+                                deviceId,
+                                mobileIdPubB64,
+                                _pairing.PcIdentityPublicKeyBase64,
+                                pcEphPubB64,
+                                mobileEphPubB64,
+                                serverNonceB64,
+                                clientNonceB64);
+                        }
 
                         byte[]? authSecret = null;
                         string newPairTokenB64 = string.Empty;
@@ -549,7 +638,7 @@ namespace ProPcRemote
                                 if (RequirePinApproval && OnPairApprovalRequested != null)
                                 {
                                     approved = await OnPairApprovalRequested(
-                                        new PendingPairRequest(deviceId, deviceName, remoteIp));
+                                        new PendingPairRequest(deviceId, deviceName, remoteIp, sasCode));
                                 }
 
                                 if (approved)
@@ -580,10 +669,12 @@ namespace ProPcRemote
                         {
                             _pairing.RecordSuccess(remoteIp);
 
-                            if (pairUsed)
+                            PairedDeviceRecord? activeRec = pairUsed
+                                ? _pairing.PairDevice(deviceId, deviceName, mobileIdPubB64)
+                                : _pairing.FindDevice(deviceId);
+                            if (pairUsed && activeRec != null)
                             {
-                                var rec = _pairing.PairDevice(deviceId, deviceName, mobileIdPubB64);
-                                newPairTokenB64 = rec.PairTokenBase64;
+                                newPairTokenB64 = activeRec.PairTokenBase64;
                                 OnPinChanged?.Invoke(_pairing.CurrentPin);
                             }
 
@@ -594,22 +685,27 @@ namespace ProPcRemote
                             _sessionDeviceIds[connId] = deviceId;
                             _cryptos[connId] = sessionCrypto;
                             _authenticated[connId] = true;
+                            _dispatcher?.SetClientPermissions(
+                                connId, activeRec?.EffectivePermissions ?? DevicePermissions.Full);
 
-                            SendToClient(connId, $"READY2:{Convert.ToBase64String(serverProof)}:{newPairTokenB64}");
+                            string readyMsg = isAuth3
+                                ? $"READY3:{Convert.ToBase64String(serverProof)}:{newPairTokenB64}:{sasCode}:v3,bin3,wol,clip:{GetPrimaryMacAddress()}"
+                                : $"READY2:{Convert.ToBase64String(serverProof)}:{newPairTokenB64}";
+                            SendToClient(connId, readyMsg);
 
-                            DisconnectAllClients(exceptClientId: connId);
-
+                            OnDeviceSessionConnected?.Invoke(deviceName, remoteIp);
                             if (!hadOtherAuthed)
                                 OnClientConnected?.Invoke(remoteIp);
 
+                            string protoLabel = isAuth3 ? "Protocol v3" : "Protocol v2";
                             string modeLabel = authMode == "2" ? "QR pair" : (pairUsed ? "PIN pair" : "token reconnect");
-                            Log($"Mobile authenticated (Protocol v2, {modeLabel}): {deviceName} @ {remoteIp}");
+                            Log($"Mobile authenticated ({protoLabel}, {modeLabel}): {deviceName} @ {remoteIp}");
                             return true;
                         }
                     }
                     catch (Exception ex)
                     {
-                        Log($"AUTH2 error from {remoteIp}: {ex.Message}");
+                        Log($"{(isAuth3 ? "AUTH3" : "AUTH2")} error from {remoteIp}: {ex.Message}");
                     }
                 }
             }
@@ -644,14 +740,17 @@ namespace ProPcRemote
                 return Task.FromResult(false);
             }
 
-            if (!crypto.ValidateRxSeq(seq))
+            string plaintext;
+            try
             {
-                Log($"Replay/out-of-order seq ({seq}) from {remoteIp} — dropping.");
+                byte[] cipher = Convert.FromBase64String(line.Substring(secondColon + 1));
+                plaintext = Encoding.UTF8.GetString(crypto.DecryptAndAcceptPacket(seq, cipher));
+            }
+            catch (Exception ex)
+            {
+                Log($"Frame authentication/replay rejection (seq={seq}) from {remoteIp}: {ex.Message}");
                 return Task.FromResult(false);
             }
-
-            byte[] cipher = Convert.FromBase64String(line.Substring(secondColon + 1));
-            string plaintext = Encoding.UTF8.GetString(crypto.DecryptPacket(seq, cipher));
 
             if (plaintext == "BYE")
             {
@@ -665,9 +764,114 @@ namespace ProPcRemote
                 return Task.FromResult(true);
             }
 
+            if (plaintext == "CAPS:BIN3")
+            {
+                SendToClient(connId, "RSP:CAPS:BIN3");
+                return Task.FromResult(true);
+            }
+
+            if (plaintext.StartsWith("REQ:", StringComparison.Ordinal))
+            {
+                int secondColonIdx = plaintext.IndexOf(':', 4);
+                if (secondColonIdx > 4 &&
+                    string.Equals(plaintext.Substring(secondColonIdx + 1), "CAPS:BIN3", StringComparison.Ordinal))
+                {
+                    string reqId = plaintext.Substring(4, secondColonIdx - 4);
+                    SendToClient(connId, $"RSP:{reqId}:BIN3");
+                    return Task.FromResult(true);
+                }
+            }
+
             LogRedactedCommand(plaintext);
             _dispatcher?.Dispatch(connId, plaintext);
             return Task.FromResult(true);
+        }
+
+        private Task<bool> HandleAuthenticatedBinaryFrameAsync(long seq, byte[] aeadPayload, string connId, string remoteIp)
+        {
+            if (!_cryptos.TryGetValue(connId, out var crypto))
+                return Task.FromResult(false);
+
+            DecodedInnerFrame decoded;
+            try
+            {
+                byte[] plain = crypto.DecryptAndAcceptPacket(seq, aeadPayload);
+                decoded = BinaryFrameCodec.DecodeInnerPayload(plain);
+            }
+            catch (Exception ex)
+            {
+                Log($"Binary frame auth/decode error (seq={seq}) from {remoteIp}: {ex.Message}");
+                return Task.FromResult(false);
+            }
+
+            switch (decoded.Opcode)
+            {
+                case BinaryOpcode.TextCommand:
+                {
+                    string cmd = Encoding.UTF8.GetString(decoded.Body.Span).TrimEnd('\r', '\n');
+                    if (cmd == "BYE") return Task.FromResult(false);
+                    if (cmd == "PING") { SendToClient(connId, "PONG"); return Task.FromResult(true); }
+                    LogRedactedCommand(cmd);
+                    _dispatcher?.Dispatch(connId, cmd);
+                    return Task.FromResult(true);
+                }
+                case BinaryOpcode.PutChunk:
+                {
+                    var snap = _policy.Current;
+                    if (!snap.AllowFileAccess)
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("BLOCKED:FILES_DISABLED")));
+                        return Task.FromResult(true);
+                    }
+                    if (snap.SafeModeEnabled)
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("BLOCKED:SAFE_MODE")));
+                        return Task.FromResult(true);
+                    }
+                    var chunk = BinaryFrameCodec.DecodePutChunkBody(decoded.Body.Span);
+                    bool ok = _services.FileSandbox.WriteFileChunkBytes(chunk.Path, chunk.Offset, chunk.Data.Span, chunk.IsFinal);
+                    if (ok)
+                    {
+                        Transfers.RecordInboundChunk(chunk.Path, chunk.Offset, chunk.Data.Length, chunk.IsFinal);
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.OkResponse, decoded.RequestId, ReadOnlySpan<byte>.Empty));
+                    }
+                    else
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("ERROR:PUTCHUNK_FAILED")));
+                    }
+                    return Task.FromResult(true);
+                }
+                default:
+                    SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                        BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("ERROR:UNSUPPORTED_OPCODE")));
+                    return Task.FromResult(true);
+            }
+        }
+
+        private void SendBinaryToClient(string connId, byte[] innerPlaintext)
+        {
+            if (!_clients.TryGetValue(connId, out var client) || !client.Connected) return;
+            if (!_txChannels.TryGetValue(connId, out var txChannel)) return;
+            if (!_cryptos.TryGetValue(connId, out var crypto) || !crypto.IsReady) return;
+
+            var sendLock = _sendLocks.GetOrAdd(connId, _ => new object());
+            bool enqueued;
+            lock (sendLock)
+            {
+                long seq = crypto.NextTxSeq();
+                byte[] wireBytes = BinaryFrameCodec.EncodeEncryptedBinaryFrame(crypto, seq, innerPlaintext);
+                enqueued = TryEnqueueFrame(txChannel, isTelemetry: false, wireBytes);
+            }
+
+            if (!enqueued)
+            {
+                Log($"Outbound binary TX queue full for {connId}; closing stalled session.");
+                try { client.Close(); } catch { }
+            }
         }
 
         private void LogRedactedCommand(string plaintext)
@@ -712,48 +916,131 @@ namespace ProPcRemote
             try
             {
                 if (!_authenticated.TryGetValue(connId, out bool authed) || !authed) return;
-                string json = SystemInfoProvider.GetInfoJson();
+                string json = _services.SystemInfo.GetInfoJson();
                 SendToClient(connId, $"TELEMETRY:{json}");
                 OnTelemetryReceived?.Invoke(json);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log($"Telemetry error for {connId}: {ex.Message}");
+            }
+        }
+
+        internal static bool IsBulkOutboundMessage(string message) =>
+            message.Contains(":FILE_CHUNK:", StringComparison.Ordinal) ||
+            message.Contains(":FILE_DATA:", StringComparison.Ordinal);
+
+        internal static bool TryEnqueueFrame(
+            Channel<ReadOnlyMemory<byte>> channel,
+            bool isTelemetry,
+            ReadOnlyMemory<byte> frame,
+            int telemetryHighWatermark = MaxOutboundQueueFrames / 2)
+        {
+            if (isTelemetry && channel.Reader.Count > telemetryHighWatermark)
+                return false;
+            return channel.Writer.TryWrite(frame);
         }
 
         private void SendToClient(string connId, string message)
         {
             if (!_clients.TryGetValue(connId, out var client) || !client.Connected) return;
+            bool isBulk = IsBulkOutboundMessage(message);
+            var targetDict = isBulk ? _bulkTxChannels : _txChannels;
+            if (!targetDict.TryGetValue(connId, out var txChannel)) return;
+            bool isTelemetry = message.StartsWith("TELEMETRY:", StringComparison.Ordinal);
+
             var sendLock = _sendLocks.GetOrAdd(connId, _ => new object());
+            bool enqueued;
             lock (sendLock)
             {
+                if (isTelemetry && txChannel.Reader.Count > (MaxOutboundQueueFrames / 2))
+                    return;
+
+                byte[] wireBytes;
                 if (_cryptos.TryGetValue(connId, out var crypto) && crypto.IsReady)
                 {
                     long seq = crypto.NextTxSeq();
                     byte[] encrypted = crypto.EncryptPacket(seq, Encoding.UTF8.GetBytes(message.TrimEnd('\n')));
-                    WriteRaw(client, $"ENC2:{seq}:{Convert.ToBase64String(encrypted)}\n");
-                    return;
+                    wireBytes = Encoding.UTF8.GetBytes($"ENC2:{seq}:{Convert.ToBase64String(encrypted)}\n");
                 }
-                WriteRaw(client, message.EndsWith('\n') ? message : message + "\n");
+                else
+                {
+                    string raw = message.EndsWith('\n') ? message : message + "\n";
+                    wireBytes = Encoding.UTF8.GetBytes(raw);
+                }
+                enqueued = TryEnqueueFrame(txChannel, isTelemetry, wireBytes);
+            }
+
+            if (!enqueued && !isTelemetry)
+            {
+                Log($"Outbound TX queue full for {connId}; closing stalled session.");
+                try { client.Close(); } catch { }
             }
         }
 
         private void SendRawToClient(string connId, string message)
         {
             if (!_clients.TryGetValue(connId, out var client) || !client.Connected) return;
+            if (!_txChannels.TryGetValue(connId, out var txChannel)) return;
             var sendLock = _sendLocks.GetOrAdd(connId, _ => new object());
             lock (sendLock)
             {
-                WriteRaw(client, message);
+                byte[] wireBytes = Encoding.UTF8.GetBytes(message);
+                txChannel.Writer.TryWrite(wireBytes);
             }
         }
 
-        private static void WriteRaw(TcpClient client, string message)
+        internal static async Task DrainPriorityThenBulkAsync(
+            ChannelReader<ReadOnlyMemory<byte>> priorityReader,
+            ChannelReader<ReadOnlyMemory<byte>> bulkReader,
+            Func<ReadOnlyMemory<byte>, Task> writeFrameAsync,
+            CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (priorityReader.TryRead(out var prioFrame))
+                {
+                    await writeFrameAsync(prioFrame).ConfigureAwait(false);
+                    continue;
+                }
+                if (bulkReader.TryRead(out var bulkFrame))
+                {
+                    await writeFrameAsync(bulkFrame).ConfigureAwait(false);
+                    continue;
+                }
+
+                var pWait = priorityReader.WaitToReadAsync(token).AsTask();
+                var bWait = bulkReader.WaitToReadAsync(token).AsTask();
+                await Task.WhenAny(pWait, bWait).ConfigureAwait(false);
+                if (priorityReader.Completion.IsCompleted && bulkReader.Completion.IsCompleted)
+                    break;
+            }
+        }
+
+        private async Task ProcessOutboundAsync(
+            string connId,
+            TcpClient client,
+            NetworkStream stream,
+            ChannelReader<ReadOnlyMemory<byte>> priorityReader,
+            ChannelReader<ReadOnlyMemory<byte>> bulkReader,
+            CancellationToken token)
         {
             try
             {
-                var bytes = Encoding.UTF8.GetBytes(message);
-                client.GetStream().Write(bytes, 0, bytes.Length);
+                await DrainPriorityThenBulkAsync(priorityReader, bulkReader, async frame =>
+                {
+                    using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    writeCts.CancelAfter(TimeSpan.FromSeconds(5));
+                    await stream.WriteAsync(frame, writeCts.Token).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
             }
-            catch { }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (!token.IsCancellationRequested)
+                    Log($"Async write error for {connId}: {ex.Message}");
+                try { client.Close(); } catch { }
+            }
         }
 
         // ─────────────────────────────────────────────────────────────────────
@@ -780,6 +1067,19 @@ namespace ProPcRemote
         internal static string GetPrimaryIp() =>
             GetLocalIps().FirstOrDefault() ?? "unknown";
 
+        internal static string GetPrimaryMacAddress()
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                .OrderBy(GetInterfacePriority)
+                .FirstOrDefault(n => n.GetPhysicalAddress().GetAddressBytes().Length == 6);
+            if (nic == null) return string.Empty;
+            byte[] bytes = nic.GetPhysicalAddress().GetAddressBytes();
+            return string.Join(":", bytes.Select(b => b.ToString("X2")));
+        }
+
         private static int GetInterfacePriority(NetworkInterface iface)
         {
             string desc = $"{iface.Name} {iface.Description}".ToLowerInvariant();
@@ -796,23 +1096,41 @@ namespace ProPcRemote
 
         internal static void TryAddFirewallRules()
         {
+            EnsurePrivateFirewallRule("ProPcRemote-UDP", "UDP", 45555);
+            EnsurePrivateFirewallRule("ProPcRemote-TCP", "TCP", 45556);
+        }
+
+        private static void EnsurePrivateFirewallRule(string ruleName, string protocol, int port)
+        {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                using var check = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "netsh",
-                    Arguments = "advfirewall firewall add rule name=\"ProPcRemote-UDP\" dir=in action=allow protocol=UDP localport=45555",
-                    CreateNoWindow = true, UseShellExecute = false
-                })?.WaitForExit(2000);
+                    Arguments = $"advfirewall firewall show rule name=\"{ruleName}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+                if (check != null)
+                {
+                    check.WaitForExit(1500);
+                    if (check.ExitCode == 0) return;
+                }
 
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "netsh",
-                    Arguments = "advfirewall firewall add rule name=\"ProPcRemote-TCP\" dir=in action=allow protocol=TCP localport=45556",
-                    CreateNoWindow = true, UseShellExecute = false
+                    Arguments = $"advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow protocol={protocol} localport={port} profile=private",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
                 })?.WaitForExit(2000);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Firewall rule setup skipped ({ruleName}): {ex.Message}");
+            }
         }
 
         private void Log(string msg) => OnLogMessage?.Invoke(msg);

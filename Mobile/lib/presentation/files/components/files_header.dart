@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../files_viewmodel.dart';
 
-class FilesHeader extends StatelessWidget {
+class FilesHeader extends StatefulWidget {
   final FilesTab currentTab;
   final Function(FilesTab) onTabChanged;
   final String searchQuery;
@@ -45,10 +45,40 @@ class FilesHeader extends StatelessWidget {
   });
 
   @override
+  State<FilesHeader> createState() => _FilesHeaderState();
+}
+
+class _FilesHeaderState extends State<FilesHeader> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(text: widget.searchQuery);
+  }
+
+  @override
+  void didUpdateWidget(covariant FilesHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.searchQuery != _searchController.text) {
+      _searchController.value = TextEditingValue(
+        text: widget.searchQuery,
+        selection: TextSelection.collapsed(offset: widget.searchQuery.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.palette;
 
-    if (isMultiSelect) {
+    if (widget.isMultiSelect) {
       return Container(
         height: 60,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -62,11 +92,11 @@ class FilesHeader extends StatelessWidget {
           children: [
             IconButton(
               icon: Icon(Icons.close_rounded, color: p.textPrimary),
-              onPressed: onCancelMultiSelect,
+              onPressed: widget.onCancelMultiSelect,
             ),
             const SizedBox(width: 8),
             Text(
-              '$selectedCount Selected',
+              '${widget.selectedCount} Selected',
               style: TextStyle(
                 color: p.textPrimary,
                 fontSize: 16,
@@ -77,18 +107,18 @@ class FilesHeader extends StatelessWidget {
             IconButton(
               icon: Icon(Icons.select_all_rounded, color: p.textPrimary),
               tooltip: 'Select All',
-              onPressed: onSelectAll,
+              onPressed: widget.onSelectAll,
             ),
-            if (currentTab == FilesTab.pc && onDownloadSelected != null)
+            if (widget.currentTab == FilesTab.pc && widget.onDownloadSelected != null)
               IconButton(
                 icon: Icon(Icons.download_rounded, color: p.primary),
                 tooltip: 'Download Selected',
-                onPressed: selectedCount > 0 ? onDownloadSelected : null,
+                onPressed: widget.selectedCount > 0 ? widget.onDownloadSelected : null,
               ),
             IconButton(
               icon: Icon(Icons.delete_outline_rounded, color: p.error),
               tooltip: 'Delete Selected',
-              onPressed: selectedCount > 0 ? onDeleteSelected : null,
+              onPressed: widget.selectedCount > 0 ? widget.onDeleteSelected : null,
             ),
           ],
         ),
@@ -116,9 +146,9 @@ class FilesHeader extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      isConnected ? connectedHost : 'Disconnected',
+                      widget.isConnected ? widget.connectedHost : 'Disconnected',
                       style: TextStyle(
-                        color: isConnected ? p.success : p.textMuted,
+                        color: widget.isConnected ? p.success : p.textMuted,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
@@ -126,7 +156,9 @@ class FilesHeader extends StatelessWidget {
                   ],
                 ),
               ),
-              if (currentTab == FilesTab.pc && isConnected && onCreateFolder != null)
+              if (widget.currentTab == FilesTab.pc &&
+                  widget.isConnected &&
+                  widget.onCreateFolder != null)
                 IconButton(
                   icon: Icon(
                     Icons.create_new_folder_outlined,
@@ -134,23 +166,24 @@ class FilesHeader extends StatelessWidget {
                     size: 20,
                   ),
                   tooltip: 'New Folder',
-                  onPressed: onCreateFolder,
+                  onPressed: widget.onCreateFolder,
                 ),
-              if (currentTab == FilesTab.pc && isConnected && onUploadFile != null)
+              if (widget.currentTab == FilesTab.pc &&
+                  widget.isConnected &&
+                  widget.onUploadFile != null)
                 IconButton(
                   icon: Icon(Icons.upload_file_rounded, color: p.primary, size: 20),
                   tooltip: 'Upload File to PC',
-                  onPressed: onUploadFile,
+                  onPressed: widget.onUploadFile,
                 ),
               IconButton(
                 icon: Icon(Icons.refresh_rounded, color: p.textSecondary, size: 20),
                 tooltip: 'Refresh',
-                onPressed: onRefresh,
+                onPressed: widget.onRefresh,
               ),
             ],
           ),
           const SizedBox(height: 10),
-          // Search Bar + Tab Switcher
           Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -165,7 +198,8 @@ class FilesHeader extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
-                    onChanged: onSearchChanged,
+                    controller: _searchController,
+                    onChanged: widget.onSearchChanged,
                     style: TextStyle(color: p.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       hintText: 'Filter current view...',
@@ -176,9 +210,12 @@ class FilesHeader extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (searchQuery.isNotEmpty)
+                if (widget.searchQuery.isNotEmpty)
                   GestureDetector(
-                    onTap: () => onSearchChanged(''),
+                    onTap: () {
+                      _searchController.clear();
+                      widget.onSearchChanged('');
+                    },
                     child: Icon(Icons.close_rounded, color: p.textMuted, size: 16),
                   ),
               ],
@@ -208,19 +245,19 @@ class FilesHeader extends StatelessWidget {
 
   Widget _buildTransfersTab(BuildContext context) {
     final p = context.palette;
-    final isSelected = currentTab == FilesTab.transfers;
-    final baseLabel = activeTransferCount > 0
-        ? 'Transfers ($activeTransferCount)'
+    final isSelected = widget.currentTab == FilesTab.transfers;
+    final baseLabel = widget.activeTransferCount > 0
+        ? 'Transfers (${widget.activeTransferCount})'
         : 'Transfers';
-    final label = hasActiveTransfers &&
-            liveSpeedLabel.isNotEmpty &&
-            liveSpeedLabel != '0 B/s'
-        ? '$baseLabel · $liveSpeedLabel'
+    final label = widget.hasActiveTransfers &&
+            widget.liveSpeedLabel.isNotEmpty &&
+            widget.liveSpeedLabel != '0 B/s'
+        ? '$baseLabel · ${widget.liveSpeedLabel}'
         : baseLabel;
 
     return Expanded(
       child: GestureDetector(
-        onTap: () => onTabChanged(FilesTab.transfers),
+        onTap: () => widget.onTabChanged(FilesTab.transfers),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           decoration: BoxDecoration(
@@ -233,7 +270,7 @@ class FilesHeader extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (hasActiveTransfers) ...[
+              if (widget.hasActiveTransfers) ...[
                 Container(
                   key: const ValueKey('transfers_tab_live_dot'),
                   width: 7,
@@ -267,10 +304,10 @@ class FilesHeader extends StatelessWidget {
 
   Widget _buildTab(BuildContext context, FilesTab tab, String label) {
     final p = context.palette;
-    final isSelected = currentTab == tab;
+    final isSelected = widget.currentTab == tab;
     return Expanded(
       child: GestureDetector(
-        onTap: () => onTabChanged(tab),
+        onTap: () => widget.onTabChanged(tab),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           decoration: BoxDecoration(
