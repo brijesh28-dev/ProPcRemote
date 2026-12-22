@@ -18,7 +18,7 @@
 Thumbs.db
 
 # ── Local workspace notes & packaged output directories ─────────────────────
-Data/
+/Data/
 output/
 Release/
 Mobile/flutter_*.png
@@ -39,6 +39,7 @@ TestResults/
 publish-*/
 PC/Dist/
 PC/Output/
+PC/Cli/Dist/
 
 # ── Flutter / Dart / Android / iOS build artifacts ──────────────────────────
 Mobile/build/
