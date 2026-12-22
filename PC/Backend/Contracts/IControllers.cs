@@ -80,13 +80,13 @@ namespace ProPcRemote.Backend
         bool Sleep();
         bool Shutdown();
         bool Restart();
-        void ToggleWifi();
-        void ToggleBluetooth();
-        void ToggleNightLight();
-        void SetPowerMode(string modeName);
-        void FlushDns();
+        bool ToggleWifi();
+        bool ToggleBluetooth();
+        bool ToggleNightLight();
+        bool SetPowerMode(string modeName);
+        bool FlushDns();
         void OpenCDrive();
-        void EmptyRecycleBin();
+        bool EmptyRecycleBin();
     }
 
     public interface IScreenDisplayService
@@ -124,6 +124,7 @@ namespace ProPcRemote.Backend
         long GetPartialFileSize(string path);
         string ReadFileBase64(string path);
         string ReadFileChunkBase64(string path, long offset, int length);
+        byte[] ReadFileChunkBytes(string path, long offset, int length);
         bool WriteFileBase64(string path, string base64);
         bool WriteFileChunkBase64(string path, long offset, string base64, bool isFinal);
         bool WriteFileChunkBytes(string path, long offset, ReadOnlySpan<byte> bytes, bool isFinal);

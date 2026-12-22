@@ -259,26 +259,28 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                             onPressed: () => _runAndNotify(vm.maximizeApp(app.pid)),
                           ),
                         ],
-                        IconButton(
-                          icon: Icon(
-                            Icons.open_in_new_rounded,
-                            size: 18,
-                            color: p.primary,
+                        if (!widget.showAllProcesses) ...[
+                          IconButton(
+                            icon: Icon(
+                              Icons.open_in_new_rounded,
+                              size: 18,
+                              color: p.primary,
+                            ),
+                            tooltip: 'Focus window',
+                            onPressed: () => _runAndNotify(vm.focusApp(app.pid)),
                           ),
-                          tooltip: 'Focus window',
-                          onPressed: () => _runAndNotify(vm.focusApp(app.pid)),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: p.textSecondary,
+                          IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: p.textSecondary,
+                            ),
+                            tooltip: 'Close gracefully',
+                            onPressed: () => _runAndNotify(
+                              vm.closeApp(app.pid, isProcessView: widget.showAllProcesses),
+                            ),
                           ),
-                          tooltip: 'Close gracefully',
-                          onPressed: () => _runAndNotify(
-                            vm.closeApp(app.pid, isProcessView: widget.showAllProcesses),
-                          ),
-                        ),
+                        ],
                         IconButton(
                           icon: Icon(
                             Icons.cancel_outlined,

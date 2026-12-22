@@ -8,9 +8,11 @@ import 'package:remote_app/core/security/credential_store.dart';
 import 'package:remote_app/core/services/network_service.dart';
 import 'package:remote_app/core/theme/app_theme.dart';
 import 'package:remote_app/presentation/common/screenshot_dialog.dart';
+import 'package:remote_app/core/models/custom_macro.dart';
 import 'package:remote_app/presentation/controls/controls_viewmodel.dart';
 import 'package:remote_app/presentation/controls/components/hub_components.dart';
 import 'package:remote_app/presentation/dashboard/components/quick_actions_section.dart';
+import 'package:remote_app/presentation/dashboard/dashboard_viewmodel.dart';
 
 class _FakeNetGroup567 extends NetworkService {
   final List<String> sentPayloads = [];
@@ -202,6 +204,82 @@ void main() {
     await tester.tap(find.text('Sleep'));
     await tester.pumpAndSettle();
     expect(fakeNet.sentPayloads, contains('QUERY:CMD:Sleep'));
+  });
+
+  test('ControlsViewModel.runCustomMacro fails on UNKNOWN and UNKNOWN_CMD responses', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetGroup567()..nextQueryReply = 'UNKNOWN_CMD';
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final vm = container.read(controlsViewModelProvider.notifier);
+    const badMacro = CustomMacro(
+      id: 'bad',
+      label: 'Bad Macro',
+      steps: ['CMD:DoesNotExist'],
+    );
+    final err = await vm.runCustomMacro(badMacro);
+    expect(err, contains('UNKNOWN_CMD'));
+  });
+
+  test('DashboardViewModel sends live throttled volume updates and holds off stale telemetry snap-back', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetGroup567()
+      ..initial = const NetworkState(
+        isConnected: true,
+        connectedHost: 'Dev-PC',
+        telemetry: TelemetryData(
+          cpuPercent: 10,
+          ramPercent: 40,
+          ramUsedGb: 6,
+          ramTotalGb: 16,
+          hostname: 'Dev-PC',
+          volumePercent: 30,
+          brightness: -1,
+        ),
+      );
+
+    final container = ProviderContainer.test(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+
+    final vm = container.read(dashboardViewModelProvider.notifier);
+    expect(container.read(dashboardViewModelProvider).brightnessSupported, isFalse);
+
+    vm.beginVolumeDrag();
+    vm.setVolume(0.8);
+    expect(fakeNet.sentPayloads, contains('SET:VOLUME:80'));
+
+    // Stale telemetry tick arrives while dragging — must NOT snap slider back to 30%.
+    fakeNet.emitStateForTest(
+      const NetworkState(
+        isConnected: true,
+        connectedHost: 'Dev-PC',
+        telemetry: TelemetryData(
+          cpuPercent: 12,
+          ramPercent: 40,
+          ramUsedGb: 6,
+          ramTotalGb: 16,
+          hostname: 'Dev-PC',
+          volumePercent: 30,
+          brightness: -1,
+        ),
+      ),
+    );
+    expect(container.read(dashboardViewModelProvider).volume, closeTo(0.8, 0.001));
+
+    vm.commitVolume(0.85);
+    expect(fakeNet.sentPayloads, contains('QUERY:SET:VOLUME:85'));
   });
 }
 

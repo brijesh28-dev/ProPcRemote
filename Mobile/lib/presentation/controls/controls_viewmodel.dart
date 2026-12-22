@@ -81,6 +81,7 @@ class ControlsState {
 
   // Display & Toggles
   final double brightness;
+  final bool brightnessSupported;
   final String selectedDisplay;
   final List<DisplayInfo> availableDisplays;
   final bool nightLight;
@@ -107,6 +108,7 @@ class ControlsState {
     this.songName,
     this.artistName,
     required this.brightness,
+    this.brightnessSupported = false,
     required this.selectedDisplay,
     required this.availableDisplays,
     this.nightLight = false,
@@ -136,6 +138,7 @@ class ControlsState {
     String? artistName,
     bool clearMediaMeta = false,
     double? brightness,
+    bool? brightnessSupported,
     String? selectedDisplay,
     List<DisplayInfo>? availableDisplays,
     bool? nightLight,
@@ -160,6 +163,7 @@ class ControlsState {
       songName: clearMediaMeta ? null : (songName ?? this.songName),
       artistName: clearMediaMeta ? null : (artistName ?? this.artistName),
       brightness: brightness ?? this.brightness,
+      brightnessSupported: brightnessSupported ?? this.brightnessSupported,
       selectedDisplay: selectedDisplay ?? this.selectedDisplay,
       availableDisplays: availableDisplays ?? this.availableDisplays,
       nightLight: nightLight ?? this.nightLight,
@@ -177,9 +181,26 @@ class ControlsState {
 class ControlsViewModel extends Notifier<ControlsState> {
   static const _favoritesPrefKey = 'controls_favorite_ids';
   static const _macrosPrefKey = 'controls_custom_macros_v1';
+  static const Duration _throttleInterval = Duration(milliseconds: 60);
+  static const Duration _telemetryHoldDuration = Duration(milliseconds: 2200);
+
+  bool _draggingVolume = false;
+  bool _draggingBrightness = false;
+  DateTime? _volumeHoldUntil;
+  DateTime? _brightnessHoldUntil;
+  DateTime? _muteHoldUntil;
+  DateTime? _nightLightHoldUntil;
+  int? _pendingVolumePct;
+  int? _pendingBrightnessPct;
+  Timer? _volumeThrottle;
+  Timer? _brightnessThrottle;
 
   @override
   ControlsState build() {
+    ref.onDispose(() {
+      _volumeThrottle?.cancel();
+      _brightnessThrottle?.cancel();
+    });
     ref.listen(networkServiceProvider, (prev, next) {
       final becameConnected = !(prev?.isConnected ?? false) && next.isConnected;
       _syncFromNetwork(next);
@@ -262,7 +283,8 @@ class ControlsViewModel extends Notifier<ControlsState> {
       artistName: (t != null && t.mediaArtist.isNotEmpty) ? t.mediaArtist : null,
       volume: t != null && t.volumePercent >= 0 ? t.volumePercent / 100.0 : 0.5,
       isMuted: t?.isMuted ?? false,
-      brightness: t != null && t.brightness >= 0 ? t.brightness / 100.0 : 0.75,
+      brightness: t != null && t.brightness >= 0 ? t.brightness / 100.0 : 0.0,
+      brightnessSupported: t != null && t.brightness >= 0,
       selectedDisplay: 'Primary',
       availableDisplays: const [DisplayInfo(id: 'Primary', name: 'Primary', isPrimary: true)],
       nightLight: t?.nightLight ?? false,
@@ -275,13 +297,57 @@ class ControlsViewModel extends Notifier<ControlsState> {
   void _syncFromNetwork(NetworkState next) {
     final t = next.telemetry;
     final hasTitle = t != null && t.mediaTitle.isNotEmpty;
+    final now = ref.read(clockProvider).now();
+
+    double nextVolume = state.volume;
+    if (t != null && t.volumePercent >= 0) {
+      final telVol = t.volumePercent / 100.0;
+      final volHold = _draggingVolume ||
+          (_volumeHoldUntil != null && now.isBefore(_volumeHoldUntil!));
+      if (!volHold || (!_draggingVolume && (telVol - state.volume).abs() <= 0.02)) {
+        nextVolume = telVol;
+        _volumeHoldUntil = null;
+      }
+    }
+
+    final brSupported = t != null && t.brightness >= 0;
+    double nextBrightness = state.brightness;
+    if (brSupported) {
+      final telBr = t.brightness / 100.0;
+      final brHold = _draggingBrightness ||
+          (_brightnessHoldUntil != null && now.isBefore(_brightnessHoldUntil!));
+      if (!brHold || (!_draggingBrightness && (telBr - state.brightness).abs() <= 0.02)) {
+        nextBrightness = telBr;
+        _brightnessHoldUntil = null;
+      }
+    }
+
+    bool nextMuted = state.isMuted;
+    if (t != null) {
+      final muteHold = _muteHoldUntil != null && now.isBefore(_muteHoldUntil!);
+      if (!muteHold || t.isMuted == state.isMuted) {
+        nextMuted = t.isMuted;
+        _muteHoldUntil = null;
+      }
+    }
+
+    bool nextNightLight = state.nightLight;
+    if (t != null) {
+      final nlHold = _nightLightHoldUntil != null && now.isBefore(_nightLightHoldUntil!);
+      if (!nlHold || t.nightLight == state.nightLight) {
+        nextNightLight = t.nightLight;
+        _nightLightHoldUntil = null;
+      }
+    }
+
     state = state.copyWith(
       isConnected: next.isConnected,
       pcName: t?.hostname.isNotEmpty == true ? t!.hostname : (next.connectedHost ?? state.pcName),
-      volume: t != null && t.volumePercent >= 0 ? t.volumePercent / 100.0 : state.volume,
-      isMuted: t?.isMuted ?? state.isMuted,
-      brightness: t != null && t.brightness >= 0 ? t.brightness / 100.0 : state.brightness,
-      nightLight: t?.nightLight ?? state.nightLight,
+      volume: nextVolume,
+      isMuted: nextMuted,
+      brightness: nextBrightness,
+      brightnessSupported: brSupported,
+      nightLight: nextNightLight,
       powerMode: t?.powerMode ?? state.powerMode,
       isPlaying: t?.isMediaPlaying ?? state.isPlaying,
       songName: hasTitle ? t.mediaTitle : null,
@@ -391,29 +457,98 @@ class ControlsViewModel extends Notifier<ControlsState> {
     _sendCmd('NextTrack');
   }
 
-  void setVolume(double val) => state = state.copyWith(volume: val.clamp(0.0, 1.0));
+  void beginVolumeDrag() {
+    _draggingVolume = true;
+  }
 
-  void commitVolume(double val) {
+  void setVolume(double val) {
     final clamped = val.clamp(0.0, 1.0);
+    _draggingVolume = true;
     state = state.copyWith(volume: clamped);
     if (!state.isConnected) return;
-    sendRaw('SET:VOLUME:${(clamped * 100).round()}');
+    _pendingVolumePct = (clamped * 100).round();
+    if (_volumeThrottle == null || !_volumeThrottle!.isActive) {
+      _flushPendingVolume();
+      _volumeThrottle = Timer(_throttleInterval, () {
+        if (_pendingVolumePct != null) _flushPendingVolume();
+      });
+    }
+  }
+
+  void _flushPendingVolume() {
+    final pct = _pendingVolumePct;
+    _pendingVolumePct = null;
+    if (pct == null || !state.isConnected) return;
+    sendRaw('SET:VOLUME:$pct');
+  }
+
+  void commitVolume(double val) {
+    _volumeThrottle?.cancel();
+    _pendingVolumePct = null;
+    _draggingVolume = false;
+    final clamped = val.clamp(0.0, 1.0);
+    _volumeHoldUntil = ref.read(clockProvider).now().add(_telemetryHoldDuration);
+    state = state.copyWith(volume: clamped);
+    if (!state.isConnected) return;
+    unawaited(
+      ref.read(networkServiceProvider.notifier).sendQuery('SET:VOLUME:${(clamped * 100).round()}'),
+    );
   }
 
   void toggleMute() {
     if (!state.isConnected) return;
     final nextMute = !state.isMuted;
+    _muteHoldUntil = ref.read(clockProvider).now().add(_telemetryHoldDuration);
     state = state.copyWith(isMuted: nextMute);
-    sendRaw('SET:MUTE:${nextMute ? '1' : '0'}');
+    unawaited(
+      ref.read(networkServiceProvider.notifier).sendQuery('SET:MUTE:${nextMute ? '1' : '0'}'),
+    );
   }
 
-  void setBrightness(double val) => state = state.copyWith(brightness: val.clamp(0.0, 1.0));
+  void beginBrightnessDrag() {
+    _draggingBrightness = true;
+  }
+
+  void setBrightness(double val) {
+    final clamped = val.clamp(0.0, 1.0);
+    _draggingBrightness = true;
+    state = state.copyWith(brightness: clamped);
+    if (!state.isConnected || !state.brightnessSupported) return;
+    _pendingBrightnessPct = (clamped * 100).round();
+    if (_brightnessThrottle == null || !_brightnessThrottle!.isActive) {
+      _flushPendingBrightness();
+      _brightnessThrottle = Timer(_throttleInterval, () {
+        if (_pendingBrightnessPct != null) _flushPendingBrightness();
+      });
+    }
+  }
+
+  void _flushPendingBrightness() {
+    final pct = _pendingBrightnessPct;
+    _pendingBrightnessPct = null;
+    if (pct == null || !state.isConnected || !state.brightnessSupported) return;
+    sendRaw('SET:BRIGHTNESS:$pct');
+  }
 
   void commitBrightness(double val) {
+    _brightnessThrottle?.cancel();
+    _pendingBrightnessPct = null;
+    _draggingBrightness = false;
     final clamped = val.clamp(0.0, 1.0);
+    _brightnessHoldUntil = ref.read(clockProvider).now().add(_telemetryHoldDuration);
     state = state.copyWith(brightness: clamped);
-    if (!state.isConnected) return;
-    sendRaw('SET:BRIGHTNESS:${(clamped * 100).round()}');
+    if (!state.isConnected || !state.brightnessSupported) return;
+    unawaited(
+      ref
+          .read(networkServiceProvider.notifier)
+          .sendQuery('SET:BRIGHTNESS:${(clamped * 100).round()}')
+          .then((rsp) {
+        if (ref.mounted && rsp != null && rsp.contains('BRIGHTNESS_UNSUPPORTED')) {
+          _brightnessHoldUntil = null;
+          state = state.copyWith(brightnessSupported: false);
+        }
+      }),
+    );
   }
 
   void turnOffDisplay() {
@@ -422,8 +557,8 @@ class ControlsViewModel extends Notifier<ControlsState> {
   }
 
   void selectDisplay(String displayId) {
-    state = state.copyWith(selectedDisplay: displayId);
     if (!state.isConnected) return;
+    state = state.copyWith(selectedDisplay: displayId);
     sendRaw('SET:DISPLAY:$displayId');
   }
 
@@ -461,14 +596,30 @@ class ControlsViewModel extends Notifier<ControlsState> {
 
   void toggleNightLight() {
     if (!state.isConnected) return;
-    state = state.copyWith(nightLight: !state.nightLight);
-    _sendCmd('ToggleNightLight');
+    final prev = state.nightLight;
+    _nightLightHoldUntil = ref.read(clockProvider).now().add(_telemetryHoldDuration);
+    state = state.copyWith(nightLight: !prev);
+    unawaited(
+      ref.read(networkServiceProvider.notifier).sendQuery('CMD:ToggleNightLight').then((rsp) {
+        if (ref.mounted && rsp != 'OK') {
+          _nightLightHoldUntil = null;
+          state = state.copyWith(nightLight: prev);
+        }
+      }),
+    );
   }
 
   void setPowerMode(String mode) {
     if (!state.isConnected) return;
+    final prev = state.powerMode;
     state = state.copyWith(powerMode: mode);
-    sendRaw('CMD:SetPowerMode|$mode');
+    unawaited(
+      ref.read(networkServiceProvider.notifier).sendQuery('CMD:SetPowerMode|$mode').then((rsp) {
+        if (ref.mounted && rsp != 'OK') {
+          state = state.copyWith(powerMode: prev);
+        }
+      }),
+    );
   }
 
   Future<void> refreshRunningApps() async {
@@ -588,7 +739,10 @@ class ControlsViewModel extends Notifier<ControlsState> {
       if (rsp == null) return 'No response during "${macro.label}".';
       if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
       if (rsp == 'BLOCKED:PERMISSION_DENIED') return 'Blocked by PC device permissions.';
-      if (rsp.startsWith('BLOCKED:') || rsp.startsWith('ERROR:')) {
+      if (rsp == 'UNKNOWN' ||
+          rsp == 'UNKNOWN_CMD' ||
+          rsp.startsWith('BLOCKED:') ||
+          rsp.startsWith('ERROR:')) {
         return 'Macro step failed ($rsp).';
       }
     }

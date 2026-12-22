@@ -131,7 +131,7 @@ void main() {
     } catch (_) {}
   });
 
-  testWidgets('MainScreen asks approval before uploading >10 MB shared file and cancels cleanly when declined', (tester) async {
+  testWidgets('MainScreen uploads >10 MB shared file immediately without confirmation dialog', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     final fakeNet = _FakeUploadNet();
     final fakePublic = _FakeSharePublicDownloads();
@@ -139,7 +139,7 @@ void main() {
     fakePublic.entries[bigUri] = (
       name: 'big_video.mp4',
       reportedLength: 11 * 1024 * 1024,
-      bytes: Uint8List(16), // small payload in test since reportedLength is 11 MB
+      bytes: Uint8List(16),
     );
 
     Map<String, String>? pendingShare = {
@@ -174,20 +174,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Upload Large File(s)?'), findsOneWidget);
-    expect(fakeNet.putChunkCount, 0);
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    expect(fakeNet.putChunkCount, 0);
-    expect(
-      fakeNet.sentQueries.any((q) => q.startsWith('FILE:PUTDONE:')),
-      isFalse,
-    );
+    expect(find.text('Upload Large File(s)?'), findsNothing);
+    for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    expect(fakeNet.putChunkCount, greaterThan(0));
   });
 
-  testWidgets('MainScreen retains pending share while disconnected and delivers once connected', (tester) async {
+  testWidgets('MainScreen retains pending share while disconnected and uploads immediately once connected', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     final fakeNet = _FakeUploadNet()..connectedOnBuild = false;
     final fakePublic = _FakeSharePublicDownloads();
@@ -230,16 +225,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Still disconnected — waiting message shown, nothing uploaded or lost.
-    expect(find.text('Upload Large File(s)?'), findsNothing);
+    // Still disconnected — nothing uploaded or lost.
+    expect(fakeNet.putChunkCount, 0);
 
-    // PC connection comes online right after app foregrounds.
+    // PC connection comes online right after app foregrounds — starts immediately with no prompt.
     fakeNet.simulateConnected();
     await tester.pumpAndSettle();
-
-    expect(find.text('Upload Large File(s)?'), findsOneWidget);
-    await tester.tap(find.text('Upload'));
-    await tester.pumpAndSettle();
+    expect(find.text('Upload Large File(s)?'), findsNothing);
     for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
@@ -255,7 +247,7 @@ void main() {
     );
   });
 
-  testWidgets('Phone tab action sheet asks approval before uploading >10 MB file', (tester) async {
+  testWidgets('Phone tab action sheet uploads >10 MB file immediately without confirmation dialog', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     final fakeNet = _FakeUploadNet();
     final fakePublic = _FakeSharePublicDownloads();
@@ -291,7 +283,10 @@ void main() {
 
     await tester.runAsync(() async {
       vm.setTab(FilesTab.phone);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      for (var i = 0; i < 40; i++) {
+        if (container.read(filesViewModelProvider).phoneFiles.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
     });
     await tester.pumpAndSettle();
 
@@ -300,8 +295,12 @@ void main() {
     await tester.tap(find.text('Upload to PC Folder'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Upload Large File(s)?'), findsOneWidget);
-    expect(fakeNet.putChunkCount, 0);
+    expect(find.text('Upload Large File(s)?'), findsNothing);
+    for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    expect(fakeNet.putChunkCount, greaterThan(0));
   });
 
   test('uploadLocalFileToPc measures materialized content:// size when OpenableColumns.SIZE returns 0 and fails cleanly when unreadable', () async {

@@ -388,8 +388,7 @@ namespace ProPcRemote
                         entry.EmaBps = 0;
                         break;
                     case "CANCELLED":
-                        entry.Status = TransferStatus.Cancelled;
-                        entry.EmaBps = 0;
+                        _entries.Remove(entry);
                         break;
                     case "FAILED":
                         entry.Status = TransferStatus.Failed;
@@ -404,12 +403,7 @@ namespace ProPcRemote
         {
             lock (_gate)
             {
-                var entry = _entries.FirstOrDefault(e => e.TransferId == transferId);
-                if (entry is { IsActive: true })
-                {
-                    entry.Status = TransferStatus.Cancelled;
-                    entry.EmaBps = 0;
-                }
+                _entries.RemoveAll(e => e.TransferId == transferId && e.IsActive);
             }
             Notify(force: true);
         }

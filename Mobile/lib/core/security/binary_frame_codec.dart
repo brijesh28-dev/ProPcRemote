@@ -8,7 +8,8 @@ enum BinaryOpcode {
   getChunkResponse(0x03),
   screenshotResponse(0x04),
   errorResponse(0x05),
-  okResponse(0x06);
+  okResponse(0x06),
+  getChunk(0x07);
 
   const BinaryOpcode(this.code);
   final int code;
@@ -97,6 +98,35 @@ class BinaryFrameCodec {
     return out;
   }
 
+  static Uint8List encodeGetChunk({
+    required int reqId,
+    required String path,
+    required int offset,
+    required int length,
+  }) {
+    final pathBytes = utf8.encode(path);
+    if (pathBytes.length > 0xFFFF) {
+      throw ArgumentError('Path too long for binary frame');
+    }
+
+    // [1B op][4B reqId][2B pathLen][pathUtf8][8B offset][4B length]
+    final total = 1 + 4 + 2 + pathBytes.length + 8 + 4;
+    final out = Uint8List(total);
+    final bd = ByteData.sublistView(out);
+    var pos = 0;
+    out[pos++] = BinaryOpcode.getChunk.code;
+    bd.setUint32(pos, reqId, Endian.big);
+    pos += 4;
+    bd.setUint16(pos, pathBytes.length, Endian.big);
+    pos += 2;
+    out.setRange(pos, pos + pathBytes.length, pathBytes);
+    pos += pathBytes.length;
+    bd.setInt64(pos, offset, Endian.big);
+    pos += 8;
+    bd.setInt32(pos, length, Endian.big);
+    return out;
+  }
+
   static Future<Uint8List> encodeEncryptedBinaryFrame(
     CryptoService crypto,
     int seq,
@@ -153,7 +183,8 @@ class BinaryFrameCodec {
   }
 }
 
-/// Demultiplexer handling mixed 0x03 binary BIN3 frames and UTF-8 newline frames.
+/// Demultiplexer handling mixed 0x03 binary BIN3 frames and UTF-8 newline frames
+/// using a contiguous growing Uint8List buffer to avoid boxed-int List copies.
 class MuxFrameDecoder {
   MuxFrameDecoder({
     required this.maxTextLineBytes,
@@ -162,58 +193,101 @@ class MuxFrameDecoder {
 
   int maxTextLineBytes;
   int maxBinaryFrameBytes;
-  final List<int> _buffer = [];
+  Uint8List _buffer = Uint8List(16 * 1024);
+  int _readPos = 0;
+  int _writePos = 0;
+
+  void _ensureCapacity(int additional) {
+    final unread = _writePos - _readPos;
+    if (_writePos + additional <= _buffer.length) return;
+    if (unread + additional <= _buffer.length) {
+      _buffer.setRange(0, unread, _buffer, _readPos);
+      _readPos = 0;
+      _writePos = unread;
+      return;
+    }
+    var nextSize = _buffer.length * 2;
+    while (nextSize < unread + additional) {
+      nextSize *= 2;
+    }
+    final next = Uint8List(nextSize);
+    next.setRange(0, unread, _buffer, _readPos);
+    _buffer = next;
+    _readPos = 0;
+    _writePos = unread;
+  }
 
   List<MuxFrame> addBytes(List<int> data) {
     if (data.isNotEmpty) {
-      _buffer.addAll(data);
+      _ensureCapacity(data.length);
+      _buffer.setRange(_writePos, _writePos + data.length, data);
+      _writePos += data.length;
     }
 
     final frames = <MuxFrame>[];
-    var pos = 0;
 
-    while (pos < _buffer.length) {
-      if (_buffer[pos] == BinaryFrameCodec.magicByte) {
-        if (_buffer.length - pos < 5) break;
+    while (_readPos < _writePos) {
+      final avail = _writePos - _readPos;
+      if (_buffer[_readPos] == BinaryFrameCodec.magicByte) {
+        if (avail < 5) break;
 
-        final header = Uint8List.fromList(_buffer.sublist(pos + 1, pos + 5));
-        final bodyLen = ByteData.sublistView(header).getInt32(0, Endian.big);
+        final bodyLen =
+            ByteData.sublistView(_buffer, _readPos + 1, _readPos + 5)
+                .getInt32(0, Endian.big);
         if (bodyLen < BinaryFrameCodec.minBinaryBodyBytes ||
             bodyLen > maxBinaryFrameBytes) {
-          _buffer.clear();
+          reset();
           throw FormatException('Invalid BIN3 frame length $bodyLen.');
         }
 
-        if (_buffer.length - pos < 5 + bodyLen) break;
+        if (avail < 5 + bodyLen) break;
 
-        final seqBytes = Uint8List.fromList(_buffer.sublist(pos + 5, pos + 13));
-        final seq = ByteData.sublistView(seqBytes).getInt64(0, Endian.big);
-        final aead = Uint8List.fromList(_buffer.sublist(pos + 13, pos + 5 + bodyLen));
+        final seq =
+            ByteData.sublistView(_buffer, _readPos + 5, _readPos + 13)
+                .getInt64(0, Endian.big);
+        final aead = Uint8List.fromList(
+          Uint8List.sublistView(_buffer, _readPos + 13, _readPos + 5 + bodyLen),
+        );
         frames.add(MuxFrame.binary(seq, aead));
-        pos += 5 + bodyLen;
+        _readPos += 5 + bodyLen;
       } else {
-        final nlIndex = _buffer.indexOf(10 /* '\n' */, pos);
-        final chunkLen = nlIndex >= 0 ? (nlIndex - pos) : (_buffer.length - pos);
+        var nlIndex = -1;
+        for (var i = _readPos; i < _writePos; i++) {
+          if (_buffer[i] == 10 /* '\n' */) {
+            nlIndex = i;
+            break;
+          }
+        }
+        final chunkLen = nlIndex >= 0 ? (nlIndex - _readPos) : avail;
         if (chunkLen > maxTextLineBytes) {
-          _buffer.clear();
+          reset();
           throw FormatException('Incoming text frame exceeds $maxTextLineBytes bytes.');
         }
         if (nlIndex < 0) break;
 
-        final lineBytes = _buffer.sublist(pos, pos + chunkLen);
+        final lineBytes = Uint8List.sublistView(_buffer, _readPos, _readPos + chunkLen);
         final line = utf8.decode(lineBytes, allowMalformed: true).trim();
-        pos = nlIndex + 1;
+        _readPos = nlIndex + 1;
         if (line.isNotEmpty) {
           frames.add(MuxFrame.text(line));
         }
       }
     }
 
-    if (pos > 0) {
-      _buffer.removeRange(0, pos);
+    if (_readPos == _writePos) {
+      _readPos = 0;
+      _writePos = 0;
+    } else if (_readPos > 64 * 1024 && _readPos * 2 >= _writePos) {
+      final unread = _writePos - _readPos;
+      _buffer.setRange(0, unread, _buffer, _readPos);
+      _readPos = 0;
+      _writePos = unread;
     }
     return frames;
   }
 
-  void reset() => _buffer.clear();
+  void reset() {
+    _readPos = 0;
+    _writePos = 0;
+  }
 }

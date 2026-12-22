@@ -62,6 +62,12 @@ namespace ProPcRemote
                 _clientPermissions.TryRemove(clientId, out _);
         }
 
+        public bool ClientAllowsFiles(string clientId)
+        {
+            if (string.IsNullOrWhiteSpace(clientId)) return true;
+            return !_clientPermissions.TryGetValue(clientId, out var perms) || perms.AllowFiles;
+        }
+
         public void Dispatch(string clientId, string rawLine)
         {
             if (string.IsNullOrWhiteSpace(rawLine) || _cts.IsCancellationRequested) return;
@@ -165,6 +171,8 @@ namespace ProPcRemote
             if (line.StartsWith("KEY:", StringComparison.Ordinal))
             {
                 if (!perms.AllowInput) return hasReqId ? "RSP:BLOCKED:PERMISSION_DENIED" : null;
+                if (!perms.AllowPower && line.Equals("KEY:TASKMANAGER", StringComparison.OrdinalIgnoreCase))
+                    return "RSP:BLOCKED:PERMISSION_DENIED";
                 return _inputHandler.HandleKey(line, hasReqId);
             }
 
@@ -221,6 +229,10 @@ namespace ProPcRemote
                    cmd.Equals("TaskManager", StringComparison.OrdinalIgnoreCase) ||
                    cmd.Equals("ToggleWifi", StringComparison.OrdinalIgnoreCase) ||
                    cmd.Equals("ToggleBluetooth", StringComparison.OrdinalIgnoreCase) ||
+                   cmd.Equals("ToggleNightLight", StringComparison.OrdinalIgnoreCase) ||
+                   cmd.Equals("FlushDns", StringComparison.OrdinalIgnoreCase) ||
+                   cmd.Equals("OpenCDrive", StringComparison.OrdinalIgnoreCase) ||
+                   cmd.Equals("Screenshot", StringComparison.OrdinalIgnoreCase) ||
                    cmd.Equals("SetPowerMode", StringComparison.OrdinalIgnoreCase);
         }
 

@@ -312,4 +312,46 @@ void main() {
     expect(await vm.openPublicDownloadsFolder(), isTrue);
     expect(fakePublic.openedFolder, isTrue);
   });
+
+  test('FilesViewModel removes cancelled transfers immediately instead of keeping cancelled cards', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final fakeNet = _FakeNetGroup8();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        credentialStoreProvider.overrideWithValue(InMemoryCredentialStore()),
+        networkServiceProvider.overrideWith(() => fakeNet),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final vm = container.read(filesViewModelProvider.notifier);
+    vm.seedTransfersForTest([
+      const FileTransferItem(
+        id: 't_cancel_1',
+        fileName: 'big_movie.mkv',
+        isUpload: true,
+        totalSize: '500 MB',
+        totalBytes: 500 * 1024 * 1024,
+        progress: 0.25,
+        speed: '12 MB/s',
+        state: TransferState.transferring,
+        sourcePath: r'/tmp/big_movie.mkv',
+      ),
+      const FileTransferItem(
+        id: 't_keep_1',
+        fileName: 'keep.txt',
+        isUpload: false,
+        totalSize: '1 KB',
+        totalBytes: 1024,
+        progress: 0.5,
+        speed: '1 MB/s',
+        state: TransferState.transferring,
+      ),
+    ]);
+
+    vm.cancelTransfer('t_cancel_1');
+    final transfers = container.read(filesViewModelProvider).transfers;
+    expect(transfers.map((t) => t.id), ['t_keep_1']);
+  });
 }

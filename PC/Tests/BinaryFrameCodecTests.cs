@@ -109,5 +109,19 @@ namespace ProPcRemote.Tests
             Assert.True(File.Exists(freshPart));
             Assert.True(File.Exists(normalFile));
         }
+
+        [Fact]
+        public void BinaryFrameCodec_RoundTripsGetChunkRequest()
+        {
+            byte[] inner = BinaryFrameCodec.EncodeGetChunk(reqId: 99, @"C:\Media\movie.mkv", offset: 1048576, length: 524288);
+            var parsed = BinaryFrameCodec.DecodeInnerPayload(inner);
+            Assert.Equal(BinaryOpcode.GetChunk, parsed.Opcode);
+            Assert.Equal(99u, parsed.RequestId);
+
+            var req = BinaryFrameCodec.DecodeGetChunkBody(parsed.Body.Span);
+            Assert.Equal(@"C:\Media\movie.mkv", req.Path);
+            Assert.Equal(1048576L, req.Offset);
+            Assert.Equal(524288, req.Length);
+        }
     }
 }

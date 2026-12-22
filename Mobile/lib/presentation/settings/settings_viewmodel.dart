@@ -11,13 +11,11 @@ class SettingsState {
   final String pairingPin;
   final bool autoConnect;
   final bool autoReconnect;
-  final bool requireAuth;
   final bool confirmDangerousActions;
   final bool biometricEnabled;
   final double pointerSpeed;
   final bool naturalScrolling;
   final bool hapticFeedback;
-  final bool confirmLargeFiles;
   final bool autoResumeTransfers;
   final bool autoReceivePcFiles;
   final ThemeMode themeMode;
@@ -31,13 +29,11 @@ class SettingsState {
     required this.pairingPin,
     required this.autoConnect,
     required this.autoReconnect,
-    required this.requireAuth,
     required this.confirmDangerousActions,
     required this.biometricEnabled,
     required this.pointerSpeed,
     required this.naturalScrolling,
     required this.hapticFeedback,
-    required this.confirmLargeFiles,
     required this.autoResumeTransfers,
     this.autoReceivePcFiles = true,
     required this.themeMode,
@@ -52,13 +48,11 @@ class SettingsState {
     String? pairingPin,
     bool? autoConnect,
     bool? autoReconnect,
-    bool? requireAuth,
     bool? confirmDangerousActions,
     bool? biometricEnabled,
     double? pointerSpeed,
     bool? naturalScrolling,
     bool? hapticFeedback,
-    bool? confirmLargeFiles,
     bool? autoResumeTransfers,
     bool? autoReceivePcFiles,
     ThemeMode? themeMode,
@@ -72,13 +66,11 @@ class SettingsState {
       pairingPin: pairingPin ?? this.pairingPin,
       autoConnect: autoConnect ?? this.autoConnect,
       autoReconnect: autoReconnect ?? this.autoReconnect,
-      requireAuth: requireAuth ?? this.requireAuth,
       confirmDangerousActions: confirmDangerousActions ?? this.confirmDangerousActions,
       biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       pointerSpeed: pointerSpeed ?? this.pointerSpeed,
       naturalScrolling: naturalScrolling ?? this.naturalScrolling,
       hapticFeedback: hapticFeedback ?? this.hapticFeedback,
-      confirmLargeFiles: confirmLargeFiles ?? this.confirmLargeFiles,
       autoResumeTransfers: autoResumeTransfers ?? this.autoResumeTransfers,
       autoReceivePcFiles: autoReceivePcFiles ?? this.autoReceivePcFiles,
       themeMode: themeMode ?? this.themeMode,
@@ -111,13 +103,11 @@ class SettingsViewModel extends Notifier<SettingsState> {
       pairingPin: '',
       autoConnect: prefs.getBool('set_autoConnect') ?? true,
       autoReconnect: prefs.getBool('set_autoReconnect') ?? true,
-      requireAuth: prefs.getBool('set_requireAuth') ?? true,
       confirmDangerousActions: prefs.getBool('set_confirmDangerous') ?? true,
       biometricEnabled: prefs.getBool('set_biometric') ?? false,
       pointerSpeed: prefs.getDouble('set_pointerSpeed') ?? 0.5,
       naturalScrolling: prefs.getBool('set_naturalScroll') ?? true,
       hapticFeedback: prefs.getBool('set_haptics') ?? true,
-      confirmLargeFiles: prefs.getBool('set_confirmLargeFiles') ?? true,
       autoResumeTransfers: prefs.getBool('set_autoResumeTransfers') ?? true,
       autoReceivePcFiles: prefs.getBool('set_autoReceivePcFiles') ?? true,
       themeMode: initialTheme,
@@ -152,11 +142,6 @@ class SettingsViewModel extends Notifier<SettingsState> {
     ref.read(networkServiceProvider.notifier).setConnectionPreferences(autoReconnect: val);
   }
 
-  void toggleRequireAuth(bool val) {
-    state = state.copyWith(requireAuth: val);
-    _saveBool('set_requireAuth', val);
-  }
-
   void toggleConfirmDangerous(bool val) {
     state = state.copyWith(confirmDangerousActions: val);
     _saveBool('set_confirmDangerous', val);
@@ -185,11 +170,6 @@ class SettingsViewModel extends Notifier<SettingsState> {
   void toggleHaptics(bool val) {
     state = state.copyWith(hapticFeedback: val);
     _saveBool('set_haptics', val);
-  }
-
-  void toggleConfirmLargeFiles(bool val) {
-    state = state.copyWith(confirmLargeFiles: val);
-    _saveBool('set_confirmLargeFiles', val);
   }
 
   void toggleAutoResumeTransfers(bool val) {
@@ -242,13 +222,11 @@ class SettingsViewModel extends Notifier<SettingsState> {
       pairingPin: '',
       autoConnect: true,
       autoReconnect: true,
-      requireAuth: true,
       confirmDangerousActions: true,
       biometricEnabled: false,
       pointerSpeed: 0.5,
       naturalScrolling: true,
       hapticFeedback: true,
-      confirmLargeFiles: true,
       autoResumeTransfers: true,
       autoReceivePcFiles: true,
       themeMode: ThemeMode.dark,

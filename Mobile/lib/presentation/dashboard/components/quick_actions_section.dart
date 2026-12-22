@@ -221,7 +221,15 @@ class QuickActionsSection extends ConsumerWidget {
                   onTap: () async {
                     if (!isConnected) return;
                     final pcClip = await ref.read(networkServiceProvider.notifier).sendQuery('GET:CLIPBOARD');
-                    if (pcClip != null && pcClip.isNotEmpty && !pcClip.startsWith('ERROR:')) {
+                    if (pcClip == null || pcClip.startsWith('ERROR:') || pcClip.startsWith('BLOCKED:')) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(pcClip == null ? 'Timed out reading PC clipboard' : 'Clipboard read failed: $pcClip')),
+                        );
+                      }
+                      return;
+                    }
+                    if (pcClip.isNotEmpty) {
                       await Clipboard.setData(ClipboardData(text: pcClip));
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(

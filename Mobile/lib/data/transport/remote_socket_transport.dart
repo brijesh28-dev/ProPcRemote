@@ -218,6 +218,50 @@ class RemoteSocketTransport {
     }
   }
 
+  Future<RemoteResult<Uint8List>> sendBinaryGetChunk({
+    required String path,
+    required int offset,
+    required int length,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    final sock = _socket;
+    if (sock == null || !_handshakeComplete || !crypto.isReady) {
+      return const RemoteFailureResult<Uint8List>(DisconnectedFailure());
+    }
+    final reqId = ++_nextReqId;
+    final completer = Completer<RemoteResult<Uint8List>>();
+    _pendingBinaryQueries[reqId] = completer;
+
+    final inner = BinaryFrameCodec.encodeGetChunk(
+      reqId: reqId,
+      path: path,
+      offset: offset,
+      length: length,
+    );
+
+    unawaited(_enqueueTx(() async {
+      final active = _socket;
+      if (active == null || !crypto.isReady) return;
+      final seq = crypto.nextTxSeq();
+      final wire = await BinaryFrameCodec.encodeEncryptedBinaryFrame(crypto, seq, inner);
+      active.add(wire);
+      onTxPacket?.call(1);
+    }, priority: false).catchError((e) {
+      if (!completer.isCompleted) {
+        completer.complete(RemoteFailureResult<Uint8List>(IoFailure('$e')));
+      }
+    }));
+
+    try {
+      return await completer.future.timeout(
+        timeout,
+        onTimeout: () => const RemoteFailureResult<Uint8List>(TimeoutFailure()),
+      );
+    } finally {
+      _pendingBinaryQueries.remove(reqId);
+    }
+  }
+
   void _onData(Uint8List data) {
     unawaited(_processChunkAsync(data));
   }

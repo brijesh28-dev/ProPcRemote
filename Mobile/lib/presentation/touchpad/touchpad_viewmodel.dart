@@ -186,6 +186,12 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       return;
     }
 
+    onPointerMoveOnly(dx, dy);
+  }
+
+  /// Always moves the PC cursor regardless of [TouchpadState.scrollMode] (used by Presentation mode).
+  void onPointerMoveOnly(double dx, double dy) {
+    final sens = 1.0 + state.sensitivity * 3.0;
     _lastLocalMoveAt = ref.read(clockProvider).now();
     _pendingDx += dx * sens;
     _pendingDy += dy * sens;
@@ -262,6 +268,7 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       ];
 
   void toggleDragLock() {
+    if (!state.isConnected) return;
     final next = !state.isDragLocked;
     _net.sendRaw(next ? 'MOUSE:LDOWN' : 'MOUSE:LUP');
     state = state.copyWith(isDragLocked: next);

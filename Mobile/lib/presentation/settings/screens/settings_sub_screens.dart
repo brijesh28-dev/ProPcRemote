@@ -160,8 +160,34 @@ class ConnectedPcsScreen extends ConsumerWidget {
                 description:
                     'Clears pinned PC identity key and saved pair token.',
                 onTap: () async {
-                  await vm.resetAll();
-                  ref.read(settingsViewModelProvider.notifier).resetDefaults();
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: p.surface,
+                      title: Text('Unpair Trusted PC?', style: TextStyle(color: p.textPrimary)),
+                      content: Text(
+                        'This disconnects and clears your saved PC pairing credentials. Your theme, favorites, and custom macros will be kept.',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: p.error,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: const Text('Unpair'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  await vm.disconnect();
+                  await vm.clearPairingPin();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
@@ -406,13 +432,6 @@ class FileTransferSettingsScreen extends ConsumerWidget {
                     'Download pushed files automatically when dropped on PC (off = ask first)',
                 value: state.autoReceivePcFiles,
                 onChanged: vm.toggleAutoReceivePcFiles,
-              ),
-              SettingsRow.toggle(
-                icon: Icons.upload_file_rounded,
-                title: 'Confirm Large Uploads',
-                description: 'Ask before uploading files larger than 10 MB',
-                value: state.confirmLargeFiles,
-                onChanged: vm.toggleConfirmLargeFiles,
               ),
               SettingsRow.toggle(
                 icon: Icons.sync_rounded,

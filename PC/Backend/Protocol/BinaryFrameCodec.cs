@@ -14,10 +14,12 @@ namespace ProPcRemote.Backend.Protocol
         ScreenshotResponse = 0x04,
         ErrorResponse = 0x05,
         OkResponse = 0x06,
+        GetChunk = 0x07,
     }
 
     public readonly record struct DecodedInnerFrame(BinaryOpcode Opcode, uint RequestId, ReadOnlyMemory<byte> Body);
     public readonly record struct DecodedPutChunk(string Path, long Offset, bool IsFinal, ReadOnlyMemory<byte> Data);
+    public readonly record struct DecodedGetChunk(string Path, long Offset, int Length);
     public readonly record struct MuxFrame(bool IsBinary, string? TextLine, long Sequence, byte[]? BinaryAeadPayload);
 
     public static class BinaryFrameCodec
@@ -94,6 +96,44 @@ namespace ProPcRemote.Backend.Protocol
             bool isFinal = (body[pos++] & 1) != 0;
             byte[] data = body.Slice(pos).ToArray();
             return new DecodedPutChunk(path, offset, isFinal, data);
+        }
+
+        public static byte[] EncodeGetChunk(uint reqId, string path, long offset, int length)
+        {
+            byte[] pathBytes = Encoding.UTF8.GetBytes(path);
+            if (pathBytes.Length > ushort.MaxValue)
+                throw new ArgumentException("Path too long for binary frame.", nameof(path));
+
+            // [1B op][4B reqId][2B pathLen][pathUtf8][8B offset][4B length]
+            int total = 1 + 4 + 2 + pathBytes.Length + 8 + 4;
+            byte[] buf = new byte[total];
+            int pos = 0;
+            buf[pos++] = (byte)BinaryOpcode.GetChunk;
+            BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(pos, 4), reqId);
+            pos += 4;
+            BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(pos, 2), (ushort)pathBytes.Length);
+            pos += 2;
+            Buffer.BlockCopy(pathBytes, 0, buf, pos, pathBytes.Length);
+            pos += pathBytes.Length;
+            BinaryPrimitives.WriteInt64BigEndian(buf.AsSpan(pos, 8), offset);
+            pos += 8;
+            BinaryPrimitives.WriteInt32BigEndian(buf.AsSpan(pos, 4), length);
+            return buf;
+        }
+
+        public static DecodedGetChunk DecodeGetChunkBody(ReadOnlySpan<byte> body)
+        {
+            if (body.Length < 2 + 8 + 4)
+                throw new InvalidDataException("GETCHUNK binary body too short.");
+            int pathLen = BinaryPrimitives.ReadUInt16BigEndian(body.Slice(0, 2));
+            if (body.Length < 2 + pathLen + 8 + 4)
+                throw new InvalidDataException("Truncated GETCHUNK binary path/metadata.");
+            string path = Encoding.UTF8.GetString(body.Slice(2, pathLen));
+            int pos = 2 + pathLen;
+            long offset = BinaryPrimitives.ReadInt64BigEndian(body.Slice(pos, 8));
+            pos += 8;
+            int length = BinaryPrimitives.ReadInt32BigEndian(body.Slice(pos, 4));
+            return new DecodedGetChunk(path, offset, length);
         }
     }
 

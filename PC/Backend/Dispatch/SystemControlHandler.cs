@@ -149,19 +149,19 @@ namespace ProPcRemote.Backend
                 case PcCommand.CommandPrompt:   _services.ProcessWindow.OpenCommandPrompt(); break;
                 case PcCommand.PowerShell:      _services.ProcessWindow.OpenPowerShell(); break;
                 case PcCommand.KillUnresponsive:_services.ProcessWindow.KillUnresponsive(); break;
-                case PcCommand.FlushDns:        _services.PowerNetwork.FlushDns(); break;
+                case PcCommand.FlushDns:        return _services.PowerNetwork.FlushDns() ? "RSP:OK" : "RSP:ERROR:FLUSH_DNS_FAILED";
                 case PcCommand.OpenCDrive:      _services.PowerNetwork.OpenCDrive(); break;
-                case PcCommand.EmptyRecycleBin: _services.PowerNetwork.EmptyRecycleBin(); break;
+                case PcCommand.EmptyRecycleBin: return _services.PowerNetwork.EmptyRecycleBin() ? "RSP:OK" : "RSP:ERROR:RECYCLE_FAILED";
                 case PcCommand.Screenshot:      return SaveScreenshotToInbox() ? "RSP:OK" : "RSP:ERROR:SCREENSHOT_FAILED";
 
                 case PcCommand.TurnOffDisplay:  _services.ScreenDisplay.TurnOffDisplay(); break;
                 case PcCommand.BrightnessUp:    _services.ScreenDisplay.BrightnessUp(); break;
                 case PcCommand.BrightnessDown:  _services.ScreenDisplay.BrightnessDown(); break;
 
-                case PcCommand.ToggleWifi:       _services.PowerNetwork.ToggleWifi(); break;
-                case PcCommand.ToggleBluetooth:  _services.PowerNetwork.ToggleBluetooth(); break;
-                case PcCommand.ToggleNightLight: _services.PowerNetwork.ToggleNightLight(); break;
-                case PcCommand.SetPowerMode:     _services.PowerNetwork.SetPowerMode(extra); break;
+                case PcCommand.ToggleWifi:       return _services.PowerNetwork.ToggleWifi() ? "RSP:OK" : "RSP:ERROR:WIFI_TOGGLE_FAILED";
+                case PcCommand.ToggleBluetooth:  return _services.PowerNetwork.ToggleBluetooth() ? "RSP:OK" : "RSP:ERROR:BLUETOOTH_TOGGLE_FAILED";
+                case PcCommand.ToggleNightLight: return _services.PowerNetwork.ToggleNightLight() ? "RSP:OK" : "RSP:ERROR:NIGHT_LIGHT_UNSUPPORTED";
+                case PcCommand.SetPowerMode:     return _services.PowerNetwork.SetPowerMode(extra) ? "RSP:OK" : "RSP:ERROR:POWER_MODE_FAILED";
 
                 case PcCommand.VolumeUp:        _services.Media.VolumeUp(); break;
                 case PcCommand.VolumeDown:      _services.Media.VolumeDown(); break;

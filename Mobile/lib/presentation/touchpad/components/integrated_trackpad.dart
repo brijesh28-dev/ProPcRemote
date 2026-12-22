@@ -197,18 +197,27 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                             ),
                           ),
                         ),
-                        // Right-edge scroll strip indicator
+                        // Interactive right-edge scroll strip
                         Positioned(
-                          right: 6,
-                          top: 24,
-                          bottom: 24,
-                          child: Container(
-                            width: 4,
-                            decoration: BoxDecoration(
-                              color: widget.scrollMode
-                                  ? p.primary.withValues(alpha: 0.45)
-                                  : p.border,
-                              borderRadius: BorderRadius.circular(2),
+                          right: 0,
+                          top: 16,
+                          bottom: 16,
+                          width: 28,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onVerticalDragUpdate: (d) =>
+                                widget.onTwoFingerScroll(d.delta.dy),
+                            child: Center(
+                              child: Container(
+                                width: 4,
+                                margin: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: widget.scrollMode
+                                      ? p.primary.withValues(alpha: 0.55)
+                                      : p.borderStrong,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
                             ),
                           ),
                         ),

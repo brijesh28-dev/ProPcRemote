@@ -23,7 +23,6 @@ namespace ProPcRemote.Backend
         public bool AllowFileAccess { get; set; } = true;
         public bool AllowPowerControls { get; set; } = true;
         public string ReceiveFolder { get; set; } = string.Empty;
-        public bool AutoAcceptUploads { get; set; } = true;
     }
 
     /// <summary>
@@ -45,7 +44,6 @@ namespace ProPcRemote.Backend
         public static bool AllowFileAccess { get; private set; } = true;
         public static bool AllowPowerControls { get; private set; } = true;
         public static string ReceiveFolder { get; private set; } = string.Empty;
-        public static bool AutoAcceptUploads { get; private set; } = true;
 
         public static void Initialize()
         {
@@ -61,7 +59,6 @@ namespace ProPcRemote.Backend
             AllowFileAccess = record.AllowFileAccess;
             AllowPowerControls = record.AllowPowerControls;
             ReceiveFolder = record.ReceiveFolder;
-            AutoAcceptUploads = record.AutoAcceptUploads;
 
             SyncStaticPolicies();
             ApplyTheme(mode, persist: false);
@@ -112,12 +109,6 @@ namespace ProPcRemote.Backend
         {
             ReceiveFolder = path?.Trim() ?? string.Empty;
             SyncStaticPolicies();
-            if (persist) SaveSettings();
-        }
-
-        public static void SetAutoAcceptUploads(bool enabled, bool persist = true)
-        {
-            AutoAcceptUploads = enabled;
             if (persist) SaveSettings();
         }
 
@@ -200,8 +191,7 @@ namespace ProPcRemote.Backend
                     AllowInput = AllowInput,
                     AllowFileAccess = AllowFileAccess,
                     AllowPowerControls = AllowPowerControls,
-                    ReceiveFolder = ReceiveFolder,
-                    AutoAcceptUploads = AutoAcceptUploads
+                    ReceiveFolder = ReceiveFolder
                 };
                 File.WriteAllText(SettingsPath, JsonSerializer.Serialize(record));
             }

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
-import '../common/large_upload_dialog.dart';
 import '../common/offline_banner.dart';
 import '../settings/settings_viewmodel.dart';
 import 'files_viewmodel.dart';
@@ -78,29 +77,13 @@ class FileBrowserScreen extends ConsumerWidget {
     final picked = await fp.FilePicker.pickFiles();
     if (picked.isEmpty) return;
 
-    final vm = ref.read(filesViewModelProvider.notifier);
-    var totalBatchBytes = 0;
     final filesToUpload = <(String, String)>[];
     for (final pf in picked) {
       final path = pf.path;
       if (path == null) continue;
-      totalBatchBytes += await vm.localFileLength(path);
       filesToUpload.add((path, pf.name));
     }
     if (filesToUpload.isEmpty) return;
-
-    final settings = ref.read(settingsViewModelProvider);
-    if (settings.confirmLargeFiles &&
-        totalBatchBytes > largeUploadThresholdBytes &&
-        context.mounted) {
-      final proceed = await showLargeUploadApprovalDialog(
-        context,
-        fileCount: filesToUpload.length,
-        totalBytes: totalBatchBytes,
-        fileName: filesToUpload.length == 1 ? filesToUpload.first.$2 : null,
-      );
-      if (!proceed) return;
-    }
 
     if (context.mounted) {
       final vm = ref.read(filesViewModelProvider.notifier);
@@ -190,7 +173,9 @@ class FileBrowserScreen extends ConsumerWidget {
             style: TextStyle(color: p.textPrimary, fontSize: 16),
           ),
           content: Text(
-            'This will permanently remove the selected item(s).',
+            state.currentTab == FilesTab.pc
+                ? 'This will move the selected item(s) to the PC Recycle Bin.'
+                : 'This will permanently remove the selected phone item(s).',
             style: TextStyle(color: p.textSecondary, fontSize: 13),
           ),
           actions: [
@@ -923,31 +908,8 @@ class FileBrowserScreen extends ConsumerWidget {
               },
         onUploadToPc: isPhoneFile
             ? () {
-                unawaited(
-                  vm.uploadLocalFileToPc(
-                    file.path,
-                    file.name,
-                    confirmLargeUpload: (bytes) async {
-                      if (!context.mounted ||
-                          !ref.read(settingsViewModelProvider).confirmLargeFiles) {
-                        return true;
-                      }
-                      final approved = await showLargeUploadApprovalDialog(
-                        context,
-                        fileCount: 1,
-                        totalBytes: bytes,
-                        fileName: file.name,
-                      );
-                      if (approved) {
-                        vm.setTab(FilesTab.transfers);
-                      }
-                      return approved;
-                    },
-                  ),
-                );
-                if (file.sizeBytes <= largeUploadThresholdBytes) {
-                  vm.setTab(FilesTab.transfers);
-                }
+                vm.setTab(FilesTab.transfers);
+                unawaited(vm.uploadLocalFileToPc(file.path, file.name));
               }
             : null,
         onFavorite: () => vm.toggleFavorite(file.id),

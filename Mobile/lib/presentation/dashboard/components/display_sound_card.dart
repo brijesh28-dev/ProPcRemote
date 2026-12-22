@@ -5,10 +5,13 @@ class DisplaySoundCard extends StatelessWidget {
   final double volume;
   final bool isMuted;
   final double brightness;
+  final bool brightnessSupported;
   final bool isConnected;
+  final ValueChanged<double>? onVolumeChangeStart;
   final ValueChanged<double> onVolumeChanged;
   final ValueChanged<double>? onVolumeChangeEnd;
   final VoidCallback? onMuteToggle;
+  final ValueChanged<double>? onBrightnessChangeStart;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double>? onBrightnessChangeEnd;
 
@@ -17,10 +20,13 @@ class DisplaySoundCard extends StatelessWidget {
     required this.volume,
     this.isMuted = false,
     required this.brightness,
+    this.brightnessSupported = true,
     this.isConnected = false,
+    this.onVolumeChangeStart,
     required this.onVolumeChanged,
     this.onVolumeChangeEnd,
     this.onMuteToggle,
+    this.onBrightnessChangeStart,
     required this.onBrightnessChanged,
     this.onBrightnessChangeEnd,
   });
@@ -56,6 +62,7 @@ class DisplaySoundCard extends StatelessWidget {
                   icon: (isMuted || volume == 0) ? Icons.volume_off : Icons.volume_up,
                   value: volume,
                   onIconTap: isConnected ? onMuteToggle : null,
+                  onChangeStart: isConnected ? onVolumeChangeStart : null,
                   onChanged: isConnected ? onVolumeChanged : null,
                   onChangeEnd: isConnected ? onVolumeChangeEnd : null,
                 ),
@@ -63,9 +70,11 @@ class DisplaySoundCard extends StatelessWidget {
                 _buildSliderRow(
                   context,
                   icon: Icons.brightness_6_outlined,
-                  value: brightness,
-                  onChanged: isConnected ? onBrightnessChanged : null,
-                  onChangeEnd: isConnected ? onBrightnessChangeEnd : null,
+                  value: brightnessSupported ? brightness : 0.0,
+                  valueLabel: (isConnected && !brightnessSupported) ? 'N/A' : null,
+                  onChangeStart: (isConnected && brightnessSupported) ? onBrightnessChangeStart : null,
+                  onChanged: (isConnected && brightnessSupported) ? onBrightnessChanged : null,
+                  onChangeEnd: (isConnected && brightnessSupported) ? onBrightnessChangeEnd : null,
                 ),
               ],
             ),
@@ -79,7 +88,9 @@ class DisplaySoundCard extends StatelessWidget {
     BuildContext context, {
     required IconData icon,
     required double value,
+    String? valueLabel,
     VoidCallback? onIconTap,
+    ValueChanged<double>? onChangeStart,
     required ValueChanged<double>? onChanged,
     ValueChanged<double>? onChangeEnd,
   }) {
@@ -113,6 +124,7 @@ class DisplaySoundCard extends StatelessWidget {
             ),
             child: Slider(
               value: value.clamp(0.0, 1.0),
+              onChangeStart: onChangeStart,
               onChanged: onChanged,
               onChangeEnd: onChangeEnd,
             ),
@@ -121,7 +133,7 @@ class DisplaySoundCard extends StatelessWidget {
         SizedBox(
           width: 38,
           child: Text(
-            '${(value * 100).round()}%',
+            valueLabel ?? '${(value * 100).round()}%',
             textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: 12,

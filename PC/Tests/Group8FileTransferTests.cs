@@ -133,5 +133,21 @@ namespace ProPcRemote.Tests
             Assert.True(File.Exists(emptyPath));
             Assert.Equal(0, new FileInfo(emptyPath).Length);
         }
+
+        [Fact]
+        public void TransferManager_CancelByIdAndCancelledAck_RemoveEntriesImmediately()
+        {
+            var tm = new TransferManager();
+            var offer1 = tm.QueueOutboundOffer("tx_cancel_1", Path.Combine(_tempDir, "a.bin"), 4096, "abc");
+            var offer2 = tm.QueueOutboundOffer("tx_cancel_2", Path.Combine(_tempDir, "b.bin"), 4096, "def");
+            var offer3 = tm.QueueOutboundOffer("tx_keep", Path.Combine(_tempDir, "c.bin"), 4096, "ghi");
+
+            tm.CancelById(offer1.TransferId);
+            tm.SyncOfferAck(offer2.TransferId, "CANCELLED", 0, 0, 0);
+
+            var remaining = tm.GetSnapshot();
+            Assert.Single(remaining);
+            Assert.Equal(offer3.TransferId, remaining[0].TransferId);
+        }
     }
 }

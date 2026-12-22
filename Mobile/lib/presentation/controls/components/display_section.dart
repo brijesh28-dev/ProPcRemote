@@ -4,8 +4,11 @@ import '../../../core/theme/app_colors.dart';
 
 class DisplaySection extends StatelessWidget {
   final double brightness;
+  final bool brightnessSupported;
+  final bool isConnected;
   final String selectedDisplay;
   final List<DisplayInfo> availableDisplays;
+  final ValueChanged<double>? onBrightnessChangeStart;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onBrightnessChangeEnd;
   final ValueChanged<String> onDisplayChanged;
@@ -15,8 +18,11 @@ class DisplaySection extends StatelessWidget {
   const DisplaySection({
     super.key,
     required this.brightness,
+    this.brightnessSupported = true,
+    this.isConnected = true,
     required this.selectedDisplay,
     required this.availableDisplays,
+    this.onBrightnessChangeStart,
     required this.onBrightnessChanged,
     required this.onBrightnessChangeEnd,
     required this.onDisplayChanged,
@@ -60,9 +66,11 @@ class DisplaySection extends StatelessWidget {
                   ],
                 ),
                 Text(
-                  '${(brightness * 100).round()}%',
+                  !isConnected
+                      ? 'Offline'
+                      : (brightnessSupported ? '${(brightness * 100).round()}%' : 'N/A'),
                   style: TextStyle(
-                    color: p.primary,
+                    color: (isConnected && brightnessSupported) ? p.primary : p.textMuted,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -74,19 +82,36 @@ class DisplaySection extends StatelessWidget {
               data: SliderTheme.of(context).copyWith(
                 activeTrackColor: Colors.amberAccent,
                 inactiveTrackColor: p.borderStrong,
+                disabledActiveTrackColor: p.textDisabled,
+                disabledInactiveTrackColor: p.surfaceInset,
                 thumbColor: p.textPrimary,
+                disabledThumbColor: p.textDisabled,
                 trackHeight: 4,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
               ),
               child: Slider(
-                value: brightness.clamp(0.0, 1.0),
-                onChanged: onBrightnessChanged,
-                onChangeEnd: onBrightnessChangeEnd,
+                value: brightnessSupported ? brightness.clamp(0.0, 1.0) : 0.0,
+                onChangeStart: (isConnected && brightnessSupported) ? onBrightnessChangeStart : null,
+                onChanged: (isConnected && brightnessSupported) ? onBrightnessChanged : null,
+                onChangeEnd: (isConnected && brightnessSupported) ? onBrightnessChangeEnd : null,
               ),
             ),
+            if (isConnected && !brightnessSupported)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Monitor does not expose WMI or DDC/CI brightness control.',
+                  style: TextStyle(color: p.textMuted, fontSize: 11),
+                ),
+              ),
             const SizedBox(height: 14),
             Divider(color: p.border, height: 1),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
+            Text(
+              'Screenshot Display',
+              style: TextStyle(color: p.textMuted, fontSize: 11, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(

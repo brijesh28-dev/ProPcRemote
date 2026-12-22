@@ -217,7 +217,7 @@ class StorageOverview extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     Text(
-                                      '${drive.letter}:\\ Drive',
+                                      '${drive.letter.endsWith(':') ? drive.letter.substring(0, drive.letter.length - 1) : drive.letter}:\\ Drive',
                                       style: TextStyle(
                                         color: p.textMuted,
                                         fontSize: 11,
@@ -236,7 +236,9 @@ class StorageOverview extends StatelessWidget {
                                     MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    '${drive.freeCapacity} free',
+                                    drive.freeCapacity.toLowerCase().contains('free')
+                                        ? drive.freeCapacity
+                                        : '${drive.freeCapacity} free',
                                     style: TextStyle(
                                       color: p.textSecondary,
                                       fontSize: 11,

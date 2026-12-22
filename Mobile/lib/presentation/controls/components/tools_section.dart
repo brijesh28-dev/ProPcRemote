@@ -27,6 +27,14 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
   }
 
   Future<void> _syncFromPcClipboard() async {
+    if (!ref.read(controlsViewModelProvider).isConnected) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Connect to PC before reading clipboard.')),
+        );
+      }
+      return;
+    }
     final res = await ref.read(controlsViewModelProvider.notifier).getClipboard();
     if (!mounted) return;
     if (res.startsWith('ERROR:') || res.startsWith('BLOCKED:')) {
@@ -176,8 +184,10 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
 
     final drives = (d['drives'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
-        .map((drv) =>
-            '${drv['letter']}:\\ (${drv['freeGb']}/${drv['totalGb']} GB)')
+        .map((drv) {
+          final rawLetter = '${drv['letter'] ?? ''}'.replaceAll(':', '').replaceAll('\\', '');
+          return '$rawLetter:\\ (${drv['freeGb']}/${drv['totalGb']} GB)';
+        })
         .join(', ');
     final ips = (d['ips'] as List<dynamic>? ?? const []).join(', ');
     final mediaTitle = d['mediaTitle'] as String? ?? '';

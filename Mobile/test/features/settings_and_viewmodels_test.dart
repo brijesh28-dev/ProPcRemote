@@ -168,8 +168,8 @@ void main() {
 
     container.read(dashboardViewModelProvider.notifier).commitVolume(0.45);
     container.read(dashboardViewModelProvider.notifier).commitBrightness(0.80);
-    expect(fakeNet.sentPayloads, contains('SET:VOLUME:45'));
-    expect(fakeNet.sentPayloads, contains('SET:BRIGHTNESS:80'));
+    expect(fakeNet.sentPayloads, contains('QUERY:SET:VOLUME:45'));
+    expect(fakeNet.sentPayloads, contains('QUERY:SET:BRIGHTNESS:80'));
   });
 
   test('TouchpadViewModel sends DragLock LDOWN/LUP and combines ModifierBar with keys', () async {
@@ -182,8 +182,8 @@ void main() {
         networkServiceProvider.overrideWith(() => fakeNet),
       ],
     );
-
     final vm = container.read(touchpadViewModelProvider.notifier);
+    fakeNet.emitState(const NetworkState(isConnected: true, connectedHost: 'WORKSTATION'));
     vm.toggleDragLock();
     expect(fakeNet.sentPayloads, contains('MOUSE:LDOWN'));
     vm.toggleDragLock();

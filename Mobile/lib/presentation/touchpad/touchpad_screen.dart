@@ -43,7 +43,7 @@ class TouchpadScreen extends ConsumerWidget {
                 TouchpadMode.hybrid => _buildSplitMode(context, state, vm),
                 TouchpadMode.present => PresentationPanel(
                     onSendRaw: vm.sendShortcut,
-                    onPointerMove: vm.onPanUpdate,
+                    onPointerMove: vm.onPointerMoveOnly,
                     hapticFeedback: state.hapticFeedback,
                   ),
               },

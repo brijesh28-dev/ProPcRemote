@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/app_providers.dart';
 import '../core/services/network_service.dart';
 import '../core/theme/app_colors.dart';
-import 'common/large_upload_dialog.dart';
 import 'controls/system_controls_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'files/file_browser_screen.dart';
@@ -105,28 +104,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         final fileName = raw['fileName'] ?? 'shared_file';
         if (uri.isNotEmpty) {
           final filesVm = ref.read(filesViewModelProvider.notifier);
-          await filesVm.uploadLocalFileToPc(
-            uri,
-            fileName,
-            confirmLargeUpload: (bytes) async {
-              if (!mounted || !ref.read(settingsViewModelProvider).confirmLargeFiles) {
-                ref.read(mainTabProvider.notifier).setTab(3);
-                filesVm.setTab(FilesTab.transfers);
-                return true;
-              }
-              final approved = await showLargeUploadApprovalDialog(
-                context,
-                fileCount: 1,
-                totalBytes: bytes,
-                fileName: fileName,
-              );
-              if (approved && mounted) {
-                ref.read(mainTabProvider.notifier).setTab(3);
-                filesVm.setTab(FilesTab.transfers);
-              }
-              return approved;
-            },
-          );
+          ref.read(mainTabProvider.notifier).setTab(3);
+          filesVm.setTab(FilesTab.transfers);
+          await filesVm.uploadLocalFileToPc(uri, fileName);
         }
       }
     } finally {

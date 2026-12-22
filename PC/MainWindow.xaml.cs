@@ -112,6 +112,7 @@ namespace ProPcRemote
             _pinCountdownTimer.Start();
 
             Loaded += async (_, _) => await PollLocalTelemetryAsync();
+            SourceInitialized += (_, _) => WindowTitleBarTheme.Apply(this, ThemeManager.CurrentTheme);
 
             if (Environment.GetCommandLineArgs().Contains("--minimized"))
             {
@@ -202,6 +203,7 @@ namespace ProPcRemote
 
             SetNavHighlight(_activeNavIndex);
             ApplyBridgeStateBrushes(online: _isClientConnected);
+            WindowTitleBarTheme.Apply(this, ThemeManager.CurrentTheme);
         }
 
         // ─────────────────────────────────────────────────────────────────
@@ -1099,7 +1101,6 @@ namespace ProPcRemote
         private void LoadTransferPrefsUi()
         {
             ReceiveFolderText.Text = SystemController.ResolveReceiveInboxPath(ThemeManager.PolicyStore.Current.CustomReceiveInbox, ThemeManager.PolicyStore.Current.RestrictFilesToUserProfile);
-            AutoAcceptUploadsCheck.IsChecked = ThemeManager.AutoAcceptUploads;
         }
 
         private void RefreshTransfersUi()
@@ -1222,12 +1223,6 @@ namespace ProPcRemote
             }
         }
 
-        private void TransferPrefs_Changed(object s, RoutedEventArgs e)
-        {
-            if (_initializingUi) return;
-            ThemeManager.SetAutoAcceptUploads(AutoAcceptUploadsCheck.IsChecked == true);
-        }
-
         private void ClearCompletedTransfers_Click(object s, RoutedEventArgs e)
         {
             _server.Transfers.ClearCompleted();
@@ -1237,6 +1232,36 @@ namespace ProPcRemote
         {
             if (s is System.Windows.Controls.Button btn && btn.Tag is string id)
                 _server.CancelTransfer(id);
+        }
+
+        public const string ReportEmailAddress = "aebexa.masterlibrary@gmail.com";
+
+        public static string BuildReportMailtoUri(string to, string subject, string body) =>
+            $"mailto:{to}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+
+        private void ReportIssue_Click(object s, RoutedEventArgs e)
+        {
+            string subject = "Pro PC Remote Issue Report";
+            string body = $"Version: 1.0.0\nOS: {Environment.OSVersion}\n\nDescribe the issue:\n";
+            string mailto = BuildReportMailtoUri(ReportEmailAddress, subject, body);
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(mailto)
+                {
+                    UseShellExecute = true
+                });
+                FooterStatus.Text = $"Opened email client for {ReportEmailAddress}";
+            }
+            catch
+            {
+                try { System.Windows.Clipboard.SetText(ReportEmailAddress); } catch { }
+                FooterStatus.Text = $"Could not open email app — copied {ReportEmailAddress}";
+                System.Windows.MessageBox.Show(
+                    $"No default email app was found.\n\nSend your report to:\n{ReportEmailAddress}\n\n(The email address has been copied to your clipboard.)",
+                    "Report Issue",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
         }
 
         private void OpenTransferFolder_Click(object s, RoutedEventArgs e)

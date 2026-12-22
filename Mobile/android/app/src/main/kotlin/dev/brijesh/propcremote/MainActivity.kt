@@ -60,6 +60,12 @@ class MainActivity : FlutterFragmentActivity() {
                         pendingSharePayload = null
                         result.success(payload)
                     }
+                    "sendEmail" -> handleSendEmail(
+                        call.argument<String>("to"),
+                        call.argument<String>("subject"),
+                        call.argument<String>("body"),
+                        result,
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -583,6 +589,34 @@ class MainActivity : FlutterFragmentActivity() {
                 false
             }
             runOnUiThread { result.success(ok) }
+        }
+    }
+
+    private fun handleSendEmail(
+        to: String?,
+        subject: String?,
+        body: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (to.isNullOrBlank()) {
+            result.success(false)
+            return
+        }
+        try {
+            val mailtoUri = Uri.Builder()
+                .scheme("mailto")
+                .opaquePart(to)
+                .build()
+            val intent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+                if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                if (!body.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
         }
     }
 

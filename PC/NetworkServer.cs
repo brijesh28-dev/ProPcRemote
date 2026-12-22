@@ -365,8 +365,8 @@ namespace ProPcRemote
                         continue;
                     }
                     client.NoDelay = true;
-                    client.SendBufferSize = 262144;
-                    client.ReceiveBufferSize = 262144;
+                    client.SendBufferSize = 1024 * 1024;
+                    client.ReceiveBufferSize = 1024 * 1024;
                     try
                     {
                         client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
@@ -427,7 +427,7 @@ namespace ProPcRemote
             {
                 var demux = new MuxFrameDecoder(MaxPreAuthLineBytes, MaxPostAuthLineBytes);
                 var frames = new List<MuxFrame>(16);
-                byte[] buf = new byte[8192];
+                byte[] buf = new byte[256 * 1024];
 
                 while (!clientCts.Token.IsCancellationRequested && client.Connected)
                 {
@@ -766,7 +766,7 @@ namespace ProPcRemote
 
             if (plaintext == "CAPS:BIN3")
             {
-                SendToClient(connId, "RSP:CAPS:BIN3");
+                SendToClient(connId, "RSP:CAPS:BIN3,GET3");
                 return Task.FromResult(true);
             }
 
@@ -777,7 +777,7 @@ namespace ProPcRemote
                     string.Equals(plaintext.Substring(secondColonIdx + 1), "CAPS:BIN3", StringComparison.Ordinal))
                 {
                     string reqId = plaintext.Substring(4, secondColonIdx - 4);
-                    SendToClient(connId, $"RSP:{reqId}:BIN3");
+                    SendToClient(connId, $"RSP:{reqId}:BIN3,GET3");
                     return Task.FromResult(true);
                 }
             }
@@ -818,6 +818,12 @@ namespace ProPcRemote
                 case BinaryOpcode.PutChunk:
                 {
                     var snap = _policy.Current;
+                    if (_dispatcher != null && !_dispatcher.ClientAllowsFiles(connId))
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("BLOCKED:PERMISSION_DENIED")));
+                        return Task.FromResult(true);
+                    }
                     if (!snap.AllowFileAccess)
                     {
                         SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
@@ -845,6 +851,41 @@ namespace ProPcRemote
                     }
                     return Task.FromResult(true);
                 }
+                case BinaryOpcode.GetChunk:
+                {
+                    var snap = _policy.Current;
+                    if (_dispatcher != null && !_dispatcher.ClientAllowsFiles(connId))
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("BLOCKED:PERMISSION_DENIED")));
+                        return Task.FromResult(true);
+                    }
+                    if (!snap.AllowFileAccess)
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("BLOCKED:FILES_DISABLED")));
+                        return Task.FromResult(true);
+                    }
+                    var req = BinaryFrameCodec.DecodeGetChunkBody(decoded.Body.Span);
+                    byte[] data = _services.FileSandbox.ReadFileChunkBytes(req.Path, req.Offset, req.Length);
+                    if (data.Length > 0)
+                    {
+                        try
+                        {
+                            var fi = new FileInfo(req.Path);
+                            Transfers.RecordOutboundChunk(req.Path, fi.Exists ? fi.Length : req.Offset + data.Length, req.Offset, data.Length);
+                        }
+                        catch { }
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.GetChunkResponse, decoded.RequestId, data), isBulk: true);
+                    }
+                    else
+                    {
+                        SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
+                            BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("ERROR:GETCHUNK_FAILED")));
+                    }
+                    return Task.FromResult(true);
+                }
                 default:
                     SendBinaryToClient(connId, BinaryFrameCodec.EncodeSimpleBinaryResponse(
                         BinaryOpcode.ErrorResponse, decoded.RequestId, Encoding.UTF8.GetBytes("ERROR:UNSUPPORTED_OPCODE")));
@@ -852,10 +893,11 @@ namespace ProPcRemote
             }
         }
 
-        private void SendBinaryToClient(string connId, byte[] innerPlaintext)
+        private void SendBinaryToClient(string connId, byte[] innerPlaintext, bool isBulk = false)
         {
             if (!_clients.TryGetValue(connId, out var client) || !client.Connected) return;
-            if (!_txChannels.TryGetValue(connId, out var txChannel)) return;
+            var targetDict = isBulk ? _bulkTxChannels : _txChannels;
+            if (!targetDict.TryGetValue(connId, out var txChannel)) return;
             if (!_cryptos.TryGetValue(connId, out var crypto) || !crypto.IsReady) return;
 
             var sendLock = _sendLocks.GetOrAdd(connId, _ => new object());
@@ -1030,7 +1072,7 @@ namespace ProPcRemote
                 await DrainPriorityThenBulkAsync(priorityReader, bulkReader, async frame =>
                 {
                     using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    writeCts.CancelAfter(TimeSpan.FromSeconds(5));
+                    writeCts.CancelAfter(TimeSpan.FromSeconds(30));
                     await stream.WriteAsync(frame, writeCts.Token).ConfigureAwait(false);
                 }, token).ConfigureAwait(false);
             }

@@ -3,6 +3,7 @@ import '../../../core/theme/app_colors.dart';
 
 class MediaSection extends StatelessWidget {
   final bool isPlaying;
+  final bool isConnected;
   final double volume;
   final bool isMuted;
   final String? songName;
@@ -10,6 +11,7 @@ class MediaSection extends StatelessWidget {
   final VoidCallback onPlayPause;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
+  final ValueChanged<double>? onVolumeChangeStart;
   final ValueChanged<double> onVolumeChanged;
   final ValueChanged<double> onVolumeChangeEnd;
   final VoidCallback onMuteToggle;
@@ -17,6 +19,7 @@ class MediaSection extends StatelessWidget {
   const MediaSection({
     super.key,
     required this.isPlaying,
+    this.isConnected = true,
     required this.volume,
     required this.isMuted,
     this.songName,
@@ -24,6 +27,7 @@ class MediaSection extends StatelessWidget {
     required this.onPlayPause,
     required this.onPrevious,
     required this.onNext,
+    this.onVolumeChangeStart,
     required this.onVolumeChanged,
     required this.onVolumeChangeEnd,
     required this.onMuteToggle,
@@ -100,34 +104,34 @@ class MediaSection extends StatelessWidget {
                 IconButton(
                   icon: Icon(
                     Icons.skip_previous_rounded,
-                    color: p.textPrimary,
+                    color: isConnected ? p.textPrimary : p.textDisabled,
                     size: 28,
                   ),
-                  onPressed: onPrevious,
+                  onPressed: isConnected ? onPrevious : null,
                 ),
                 Container(
                   width: 54,
                   height: 54,
                   decoration: BoxDecoration(
-                    color: p.primary,
+                    color: isConnected ? p.primary : p.surfaceInset,
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
                     icon: Icon(
                       isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      color: p.onPrimary,
+                      color: isConnected ? p.onPrimary : p.textDisabled,
                       size: 30,
                     ),
-                    onPressed: onPlayPause,
+                    onPressed: isConnected ? onPlayPause : null,
                   ),
                 ),
                 IconButton(
                   icon: Icon(
                     Icons.skip_next_rounded,
-                    color: p.textPrimary,
+                    color: isConnected ? p.textPrimary : p.textDisabled,
                     size: 28,
                   ),
-                  onPressed: onNext,
+                  onPressed: isConnected ? onNext : null,
                 ),
               ],
             ),
@@ -141,18 +145,23 @@ class MediaSection extends StatelessWidget {
                     isMuted || volume == 0
                         ? Icons.volume_off_rounded
                         : Icons.volume_down_rounded,
-                    color: isMuted ? p.error : p.textSecondary,
+                    color: !isConnected
+                        ? p.textDisabled
+                        : (isMuted ? p.error : p.textSecondary),
                     size: 22,
                   ),
                   tooltip: isMuted ? 'Unmute' : 'Mute',
-                  onPressed: onMuteToggle,
+                  onPressed: isConnected ? onMuteToggle : null,
                 ),
                 Expanded(
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       activeTrackColor: isMuted ? p.textDisabled : p.primary,
                       inactiveTrackColor: p.borderStrong,
+                      disabledActiveTrackColor: p.textDisabled,
+                      disabledInactiveTrackColor: p.surfaceInset,
                       thumbColor: isMuted ? p.textMuted : p.textPrimary,
+                      disabledThumbColor: p.textDisabled,
                       overlayColor: p.primaryTint,
                       trackHeight: 4,
                       thumbShape:
@@ -160,8 +169,9 @@ class MediaSection extends StatelessWidget {
                     ),
                     child: Slider(
                       value: volume.clamp(0.0, 1.0),
-                      onChanged: onVolumeChanged,
-                      onChangeEnd: onVolumeChangeEnd,
+                      onChangeStart: isConnected ? onVolumeChangeStart : null,
+                      onChanged: isConnected ? onVolumeChanged : null,
+                      onChangeEnd: isConnected ? onVolumeChangeEnd : null,
                     ),
                   ),
                 ),

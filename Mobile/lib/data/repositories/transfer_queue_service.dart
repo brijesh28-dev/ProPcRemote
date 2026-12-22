@@ -49,12 +49,23 @@ typedef BinaryPutChunkFn = Future<RemoteResult<void>> Function({
   required bool isFinal,
   required Uint8List data,
 });
+typedef BinaryGetChunkFn = Future<RemoteResult<Uint8List>> Function({
+  required String path,
+  required int offset,
+  required int length,
+});
 
 /// Handles chunked pipelined downloads/uploads, async disk flushes (`await raf.writeFrom`),
 /// SHA-256 verification, and partial-file handle safety outside presentation ViewModels.
 class TransferQueueService {
   static const int chunkSize = 1024 * 1024;
-  static const int pipelineDepth = 4;
+  static const int pipelineDepth = 6;
+
+  static Duration hashTimeoutForBytes(int totalBytes) {
+    final extraSec = totalBytes > 0 ? totalBytes ~/ (10 * 1024 * 1024) : 0;
+    final seconds = math.min(600, math.max(60, 60 + extraSec));
+    return Duration(seconds: seconds);
+  }
 
   final PhoneFileRepository phoneRepo;
 
@@ -70,6 +81,7 @@ class TransferQueueService {
     required String? offerId,
     required String? resumePartialPath,
     required QueryWireFn sendQuery,
+    BinaryGetChunkFn? sendBinaryGetChunk,
     required Future<bool> Function(String id) waitWhilePausedOrCheckCancelled,
     required void Function({
       double? progress,
@@ -195,26 +207,40 @@ class TransferQueueService {
               final offset = idx * chunkSize;
               final len = math.min(chunkSize, totalBytes - offset);
 
-              final b64 = await sendQuery(
-                'FILE:GETCHUNK:$remotePath|$offset|$len',
-                timeout: const Duration(seconds: 20),
-              );
-              if (b64 == null ||
-                  b64.isEmpty ||
-                  b64.startsWith('ERROR:') ||
-                  b64.startsWith('BLOCKED:')) {
-                failed = true;
-                failureMsg ??= b64 ?? 'Chunk $idx read failed';
-                return;
-              }
-
               final Uint8List bytes;
-              try {
-                bytes = base64Decode(b64);
-              } on FormatException {
-                failed = true;
-                failureMsg ??= 'Invalid chunk encoding for chunk $idx';
-                return;
+              if (sendBinaryGetChunk != null) {
+                final res = await sendBinaryGetChunk(
+                  path: remotePath,
+                  offset: offset,
+                  length: len,
+                );
+                if (res is RemoteFailureResult<Uint8List>) {
+                  failed = true;
+                  failureMsg ??= res.failure.wireCode;
+                  return;
+                }
+                bytes = (res as RemoteSuccess<Uint8List>).value;
+              } else {
+                final b64 = await sendQuery(
+                  'FILE:GETCHUNK:$remotePath|$offset|$len',
+                  timeout: const Duration(seconds: 30),
+                );
+                if (b64 == null ||
+                    b64.isEmpty ||
+                    b64.startsWith('ERROR:') ||
+                    b64.startsWith('BLOCKED:')) {
+                  failed = true;
+                  failureMsg ??= b64 ?? 'Chunk $idx read failed';
+                  return;
+                }
+
+                try {
+                  bytes = base64Decode(b64);
+                } on FormatException {
+                  failed = true;
+                  failureMsg ??= 'Invalid chunk encoding for chunk $idx';
+                  return;
+                }
               }
               if (bytes.isEmpty) {
                 failed = true;
@@ -293,7 +319,7 @@ class TransferQueueService {
           ? expectedSha256.toLowerCase()
           : (await sendQuery(
               'FILE:HASH:$remotePath',
-              timeout: const Duration(seconds: 60),
+              timeout: hashTimeoutForBytes(totalBytes),
             ))?.trim().toLowerCase();
 
       if (expectedHex != null && expectedHex.length == 64) {
@@ -379,12 +405,18 @@ class TransferQueueService {
   }) async {
     final localFile = File(localPath);
     try {
-      final localShaHex = await phoneRepo.computeSha256Hex(localPath);
       if (await waitWhilePausedOrCheckCancelled(transferId)) {
         onProgress(speed: 'Cancelled', bytesPerSec: 0, terminalState: 'cancelled');
         unawaited(sendQuery('FILE:ABORT:$destPath'));
         return false;
       }
+
+      // Compute SHA-256 in a background isolate concurrently with chunk upload so
+      // large files begin streaming immediately with live progress at 0% -> 100%.
+      final shaFuture = phoneRepo.computeSha256Hex(localPath).then<String?>(
+            (v) => v,
+            onError: (_) => null,
+          );
       final raf = await localFile.open(mode: FileMode.read);
       var rafClosed = false;
       final meter = TransferSpeedMeter();
@@ -410,7 +442,7 @@ class TransferQueueService {
         }
         return await sendQuery(
           'FILE:PUTCHUNK:$destPath|$offset|0|${base64Encode(bytes)}',
-          timeout: const Duration(seconds: 20),
+          timeout: const Duration(seconds: 30),
         );
       }
 
@@ -532,9 +564,18 @@ class TransferQueueService {
       }
 
       onProgress(speed: 'Verifying SHA-256…', terminalState: 'verifying');
+      final localShaHex = await shaFuture;
+      if (localShaHex == null || localShaHex.length != 64) {
+        onProgress(
+          bytesPerSec: 0,
+          errorMessage: 'Failed to compute local SHA-256 checksum',
+          terminalState: 'failed',
+        );
+        return false;
+      }
       final commitRsp = await sendQuery(
         'FILE:PUTDONE:$destPath|$localShaHex',
-        timeout: const Duration(seconds: 60),
+        timeout: hashTimeoutForBytes(totalBytes),
       );
       if (commitRsp != 'OK') {
         onProgress(

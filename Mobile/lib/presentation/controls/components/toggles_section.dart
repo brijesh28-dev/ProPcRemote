@@ -42,7 +42,7 @@ class TogglesSection extends StatelessWidget {
               Expanded(
                 child: _buildActionChip(
                   context,
-                  'Bluetooth Settings',
+                  'Toggle Bluetooth',
                   Icons.bluetooth_rounded,
                   p.primary,
                   onToggleBluetooth,
@@ -52,7 +52,7 @@ class TogglesSection extends StatelessWidget {
               Expanded(
                 child: _buildActionChip(
                   context,
-                  'Wi-Fi Settings',
+                  'Toggle Wi-Fi',
                   Icons.wifi_rounded,
                   p.secondary,
                   onToggleWifi,

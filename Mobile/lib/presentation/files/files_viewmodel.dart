@@ -8,7 +8,6 @@ import '../../core/services/network_service.dart';
 import '../../data/repositories/pc_file_repository.dart';
 import '../../data/repositories/phone_file_repository.dart';
 import '../../data/repositories/transfer_queue_service.dart';
-import '../common/large_upload_dialog.dart';
 import '../settings/settings_viewmodel.dart';
 
 export '../../data/repositories/phone_file_repository.dart' show computeFileSha256Hex;
@@ -392,6 +391,7 @@ class FilesViewModel extends Notifier<FilesState> {
   final Set<String> _cancelledTransfers = {};
   final Set<String> _pausedTransfers = {};
   final Map<String, IncomingFileOffer> _pendingOffers = {};
+  final Map<String, int> _lastProgressEmitMs = {};
   StreamSubscription<IncomingFileOffer>? _offerSub;
   StreamSubscription<String>? _cancelOfferSub;
   List<String> _lastPcBreadcrumbs = const ['PC'];
@@ -698,7 +698,7 @@ class FilesViewModel extends Notifier<FilesState> {
           .toList(growable: false);
       state = state.copyWith(currentFolderFiles: entries, isLoadingFolder: false);
     } else {
-      state = state.copyWith(isLoadingFolder: false);
+      state = state.copyWith(currentFolderFiles: const [], isLoadingFolder: false);
     }
   }
 
@@ -908,7 +908,12 @@ class FilesViewModel extends Notifier<FilesState> {
 
   Future<void> acceptIncomingOffer(String offerId) async {
     final offer = _pendingOffers.remove(offerId);
-    if (offer == null) return;
+    if (offer == null) {
+      // Offer metadata does not survive app restarts; remove stale card instead of doing nothing.
+      _removeTransfer(offerId);
+      _persistResumableTransfers();
+      return;
+    }
 
     final net = ref.read(networkServiceProvider.notifier);
     unawaited(net.sendQuery('FILE:TRANSFER_ACK:${offer.id}|ACCEPTED|0|0|0'));
@@ -1008,17 +1013,31 @@ class FilesViewModel extends Notifier<FilesState> {
     if (terminalState != null) {
       if (terminalState == 'failed') {
         nextState = TransferState.failed;
+        _lastProgressEmitMs.remove(id);
       } else if (terminalState == 'cancelled') {
-        nextState = TransferState.cancelled;
+        _lastProgressEmitMs.remove(id);
+        _removeTransfer(id);
+        _persistResumableTransfers();
+        return;
       } else if (terminalState == 'verifying') {
         nextState = TransferState.verifying;
       } else if (terminalState.startsWith('completed:')) {
         nextState = TransferState.completed;
+        _lastProgressEmitMs.remove(id);
         final avgBps = double.tryParse(terminalState.substring(10)) ?? 0;
         resolvedSpeed = 'Avg ${FilesState.formatSpeed(avgBps)}';
       }
     } else if (bytesPerSec != null && bytesPerSec > 0 && resolvedSpeed == null) {
       resolvedSpeed = FilesState.formatSpeed(bytesPerSec);
+    }
+
+    if (nextState == null && (progress == null || progress < 1.0)) {
+      final nowMs = ref.read(clockProvider).now().millisecondsSinceEpoch;
+      final lastMs = _lastProgressEmitMs[id] ?? 0;
+      if (nowMs - lastMs < 100 && bytesPerSec != 0) {
+        return;
+      }
+      _lastProgressEmitMs[id] = nowMs;
     }
 
     _updateTransfer(
@@ -1091,6 +1110,7 @@ class FilesViewModel extends Notifier<FilesState> {
       offerId: offerId,
       resumePartialPath: resumePartialPath,
       sendQuery: net.sendQuery,
+      sendBinaryGetChunk: net.supportsGet3 ? net.sendBinaryGetChunk : null,
       waitWhilePausedOrCheckCancelled: _waitWhilePausedOrCheckCancelled,
       onProgress: ({
         double? progress,
@@ -1128,7 +1148,6 @@ class FilesViewModel extends Notifier<FilesState> {
     Object localFileOrPath,
     String fileName, {
     String? transferIdOverride,
-    Future<bool> Function(int totalBytes)? confirmLargeUpload,
   }) async {
     final localPath = PhoneFileRepository.resolvePath(localFileOrPath);
     var targetDir = currentPcDirectoryPath ?? state.pcInboxPath;
@@ -1143,10 +1162,6 @@ class FilesViewModel extends Notifier<FilesState> {
 
     final destPath = targetDir.endsWith('\\') ? '$targetDir$fileName' : '$targetDir\\$fileName';
     var total = await _phoneRepo.fileLength(localPath);
-    if (total > largeUploadThresholdBytes && confirmLargeUpload != null) {
-      final approved = await confirmLargeUpload(total);
-      if (!approved) return false;
-    }
 
     final id = transferIdOverride ??
         'ul_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
@@ -1158,7 +1173,7 @@ class FilesViewModel extends Notifier<FilesState> {
         totalBytes: total,
         totalSize: formatBytes(total),
         progress: 0.0,
-        speed: 'Hashing & Starting…',
+        speed: 'Starting…',
         bytesPerSec: 0,
         state: TransferState.transferring,
         clearErrorMessage: true,
@@ -1172,7 +1187,7 @@ class FilesViewModel extends Notifier<FilesState> {
           totalSize: formatBytes(total),
           totalBytes: total,
           progress: 0.0,
-          speed: 'Hashing & Starting…',
+          speed: 'Starting…',
           state: TransferState.transferring,
           sourcePath: localPath,
         ),
@@ -1204,18 +1219,6 @@ class FilesViewModel extends Notifier<FilesState> {
             totalBytes: total,
             totalSize: formatBytes(total),
           );
-          if (total > largeUploadThresholdBytes && confirmLargeUpload != null) {
-            final approved = await confirmLargeUpload(total);
-            if (!approved) {
-              _updateTransfer(
-                id,
-                bytesPerSec: 0,
-                speed: 'Cancelled',
-                state: TransferState.cancelled,
-              );
-              return false;
-            }
-          }
         }
       }
 
@@ -1264,15 +1267,30 @@ class FilesViewModel extends Notifier<FilesState> {
   }
 
   void resumeTransfer(String id) {
-    _pausedTransfers.remove(id);
+    final wasActiveInSession = _pausedTransfers.remove(id);
+    if (!wasActiveInSession) {
+      // Restored from disk after restart — no live worker loop exists; restart via retry.
+      unawaited(retryTransfer(id));
+      return;
+    }
     _updateTransfer(id, speed: 'Resuming…', state: TransferState.transferring);
   }
 
   void cancelTransfer(String id) {
     _pausedTransfers.remove(id);
+    _pendingOffers.remove(id);
     _cancelledTransfers.add(id);
-    _updateTransfer(id, bytesPerSec: 0, speed: 'Cancelled', state: TransferState.cancelled);
+    _removeTransfer(id);
     _persistResumableTransfers();
+  }
+
+  void _removeTransfer(String id) {
+    final remaining = state.transfers
+        .where((t) => t.id != id)
+        .toList(growable: false);
+    if (remaining.length != state.transfers.length) {
+      state = state.copyWith(transfers: remaining);
+    }
   }
 
   void _updateTransfer(

@@ -147,7 +147,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                           _buildSmallPill(
                             context,
                             label: 'Win+L',
-                            onTap: () => _sendCombo('KEY:CHORD:WIN|L'),
+                            onTap: () => _sendCombo('CMD:Lock'),
                           ),
                           const SizedBox(width: 6),
                           _buildSmallPill(

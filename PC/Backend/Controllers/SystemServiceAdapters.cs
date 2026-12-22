@@ -36,13 +36,13 @@ namespace ProPcRemote.Backend
         public bool Sleep() => SystemController.Sleep();
         public bool Shutdown() => SystemController.Shutdown();
         public bool Restart() => SystemController.Restart();
-        public void ToggleWifi() => SystemController.ToggleWifi();
-        public void ToggleBluetooth() => SystemController.ToggleBluetooth();
-        public void ToggleNightLight() => SystemController.ToggleNightLight();
-        public void SetPowerMode(string modeName) => SystemController.SetPowerMode(modeName);
-        public void FlushDns() => SystemController.FlushDns();
+        public bool ToggleWifi() => SystemController.ToggleWifi();
+        public bool ToggleBluetooth() => SystemController.ToggleBluetooth();
+        public bool ToggleNightLight() => SystemController.ToggleNightLight();
+        public bool SetPowerMode(string modeName) => SystemController.SetPowerMode(modeName);
+        public bool FlushDns() => SystemController.FlushDns();
         public void OpenCDrive() => SystemController.OpenCDrive();
-        public void EmptyRecycleBin() => SystemController.EmptyRecycleBin();
+        public bool EmptyRecycleBin() => SystemController.EmptyRecycleBin();
     }
 
     public sealed class WindowsScreenDisplayService : IScreenDisplayService
@@ -195,6 +195,9 @@ namespace ProPcRemote.Backend
 
         public string ReadFileChunkBase64(string path, long offset, int length) =>
             SystemController.ReadFileChunkBase64(path, offset, length, _policy.Current.RestrictFilesToUserProfile);
+
+        public byte[] ReadFileChunkBytes(string path, long offset, int length) =>
+            SystemController.ReadFileChunkBytes(path, offset, length, _policy.Current.RestrictFilesToUserProfile);
 
         public bool WriteFileBase64(string path, string base64) =>
             SystemController.WriteFileBase64(path, base64, _policy.Current.RestrictFilesToUserProfile);

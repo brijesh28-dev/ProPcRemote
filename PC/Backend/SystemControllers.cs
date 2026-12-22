@@ -17,9 +17,16 @@ namespace ProPcRemote
     public static class SystemController
     {
         private const int MaxSingleFileBytes = 10 * 1024 * 1024;
-        private const long MaxChunkedFileBytes = 512L * 1024 * 1024;
-        private const int MaxChunkSliceBytes = 1024 * 1024;
+        private const long MaxChunkedFileBytes = 16L * 1024 * 1024 * 1024;
+        private const int MaxChunkSliceBytes = 2 * 1024 * 1024;
         private static readonly ConcurrentDictionary<string, object> _partFileLocks =
+            new(StringComparer.OrdinalIgnoreCase);
+        private sealed class CachedPartStream
+        {
+            public required FileStream Stream;
+            public long LastUsedTickMs;
+        }
+        private static readonly ConcurrentDictionary<string, CachedPartStream> _openPartStreams =
             new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> ReservedDosNames = new(StringComparer.OrdinalIgnoreCase)
@@ -119,7 +126,8 @@ namespace ProPcRemote
         public static bool Shutdown()
         {
             TryEnableShutdownPrivilege();
-            return ExitWindowsEx(0x00000001 | 0x00000010, 0);
+            // EWX_POWEROFF (0x08) | EWX_FORCEIFHUNG (0x10)
+            return ExitWindowsEx(0x00000008 | 0x00000010, 0);
         }
         public static bool Restart()
         {
@@ -161,7 +169,32 @@ namespace ProPcRemote
             catch { return string.Empty; }
         }
 
-        // ── Display ──────────────────────────────────────────────────────────
+        // ── Display (WMI internal panel + DDC/CI external monitor fallback) ──
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct PHYSICAL_MONITOR
+        {
+            public IntPtr hPhysicalMonitor;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string szPhysicalMonitorDescription;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(Point pt, uint dwFlags);
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, out uint pdwNumberOfPhysicalMonitors);
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, uint dwPhysicalMonitorArraySize, [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool GetMonitorBrightness(IntPtr hMonitor, out uint pdwMinimumBrightness, out uint pdwCurrentBrightness, out uint pdwMaximumBrightness);
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool SetMonitorBrightness(IntPtr hMonitor, uint dwNewBrightness);
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
+
+        private static long _lastBrightnessReadTickMs;
+        private static int _cachedBrightness = -1;
+        private static int _brightnessUnavailableUntilTickMs;
+
         public static void TurnOffDisplay() =>
             SendMessageTimeout(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, new IntPtr(2), SMTO_ABORTIFHUNG, 1500, out _);
 
@@ -170,10 +203,29 @@ namespace ProPcRemote
 
         public static int GetBrightness()
         {
+            long now = Environment.TickCount64;
+            if (now - _lastBrightnessReadTickMs < 1500 && _lastBrightnessReadTickMs != 0)
+                return _cachedBrightness;
+            if (unchecked((int)now - _brightnessUnavailableUntilTickMs) < 0)
+                return -1;
+
+            int val = ReadBrightnessWmi();
+            if (val < 0)
+                val = ReadBrightnessDdcCi();
+
+            _cachedBrightness = val;
+            _lastBrightnessReadTickMs = now;
+            if (val < 0)
+                _brightnessUnavailableUntilTickMs = unchecked((int)(now + 30_000));
+            return val;
+        }
+
+        private static int ReadBrightnessWmi()
+        {
             try
             {
                 using var searcher = new System.Management.ManagementObjectSearcher(
-                    "root\\WMI", "SELECT * FROM WmiMonitorBrightness");
+                    "root\\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
                 foreach (System.Management.ManagementObject obj in searcher.Get())
                     return Convert.ToInt32(obj["CurrentBrightness"]);
             }
@@ -181,11 +233,52 @@ namespace ProPcRemote
             return -1;
         }
 
-        public static bool SetBrightness(int percent)
+        private static int ReadBrightnessDdcCi()
         {
             try
             {
-                int clamped = Math.Clamp(percent, 0, 100);
+                IntPtr hMon = MonitorFromPoint(new Point(0, 0), 1 /* MONITOR_DEFAULTTOPRIMARY */);
+                if (hMon == IntPtr.Zero || !GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) || count == 0)
+                    return -1;
+                var monitors = new PHYSICAL_MONITOR[count];
+                if (!GetPhysicalMonitorsFromHMONITOR(hMon, count, monitors))
+                    return -1;
+                try
+                {
+                    foreach (var m in monitors)
+                    {
+                        if (GetMonitorBrightness(m.hPhysicalMonitor, out uint min, out uint cur, out uint max) && max > min)
+                            return Math.Clamp((int)Math.Round((cur - min) * 100.0 / (max - min)), 0, 100);
+                    }
+                }
+                finally
+                {
+                    DestroyPhysicalMonitors(count, monitors);
+                }
+            }
+            catch { }
+            return -1;
+        }
+
+        public static bool SetBrightness(int percent)
+        {
+            int clamped = Math.Clamp(percent, 0, 100);
+            bool ok = SetBrightnessWmi(clamped);
+            if (!ok)
+                ok = SetBrightnessDdcCi(clamped);
+            if (ok)
+            {
+                _cachedBrightness = clamped;
+                _lastBrightnessReadTickMs = Environment.TickCount64;
+                _brightnessUnavailableUntilTickMs = 0;
+            }
+            return ok;
+        }
+
+        private static bool SetBrightnessWmi(int clamped)
+        {
+            try
+            {
                 using var methods = new System.Management.ManagementObjectSearcher(
                     "root\\WMI", "SELECT * FROM WmiMonitorBrightnessMethods");
                 bool any = false;
@@ -195,6 +288,38 @@ namespace ProPcRemote
                     any = true;
                 }
                 return any;
+            }
+            catch { return false; }
+        }
+
+        private static bool SetBrightnessDdcCi(int clamped)
+        {
+            try
+            {
+                IntPtr hMon = MonitorFromPoint(new Point(0, 0), 1 /* MONITOR_DEFAULTTOPRIMARY */);
+                if (hMon == IntPtr.Zero || !GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) || count == 0)
+                    return false;
+                var monitors = new PHYSICAL_MONITOR[count];
+                if (!GetPhysicalMonitorsFromHMONITOR(hMon, count, monitors))
+                    return false;
+                try
+                {
+                    bool any = false;
+                    foreach (var m in monitors)
+                    {
+                        if (GetMonitorBrightness(m.hPhysicalMonitor, out uint min, out _, out uint max) && max > min)
+                        {
+                            uint target = min + (uint)Math.Round(clamped * (max - min) / 100.0);
+                            if (SetMonitorBrightness(m.hPhysicalMonitor, target))
+                                any = true;
+                        }
+                    }
+                    return any;
+                }
+                finally
+                {
+                    DestroyPhysicalMonitors(count, monitors);
+                }
             }
             catch { return false; }
         }
@@ -252,26 +377,26 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             catch { return false; }
         }
 
-        public static void ToggleWifi()
+        public static bool ToggleWifi()
         {
             if (RunPowerShellEncoded(BuildRadioTogglePowerShellScript("WiFi")))
-                return;
+                return true;
 
             try
             {
                 var wifi = NetworkInterface.GetAllNetworkInterfaces()
                     .FirstOrDefault(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
-                if (wifi == null) return;
+                if (wifi == null) return false;
                 string safeName = wifi.Name.Replace("\"", "");
                 bool isUp = wifi.OperationalStatus == OperationalStatus.Up;
-                RunCmd("netsh", $"interface set interface name=\"{safeName}\" admin={(isUp ? "disabled" : "enabled")}");
+                return RunCmd("netsh", $"interface set interface name=\"{safeName}\" admin={(isUp ? "disabled" : "enabled")}");
             }
-            catch { }
+            catch { return false; }
         }
 
-        public static void ToggleBluetooth()
+        public static bool ToggleBluetooth()
         {
-            RunPowerShellEncoded(BuildRadioTogglePowerShellScript("Bluetooth"));
+            return RunPowerShellEncoded(BuildRadioTogglePowerShellScript("Bluetooth"));
         }
 
         public static bool IsNightLightOnData(byte[]? data) =>
@@ -332,18 +457,19 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             catch { return false; }
         }
 
-        public static void ToggleNightLight()
+        public static bool ToggleNightLight()
         {
             try
             {
                 const string key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
                 using var rk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key, writable: true);
-                if (rk == null) return;
+                if (rk == null) return false;
                 var data = (byte[]?)rk.GetValue("Data");
-                if (data == null || data.Length < 25) return;
+                if (data == null || data.Length < 25) return false;
                 rk.SetValue("Data", ToggleNightLightData(data), Microsoft.Win32.RegistryValueKind.Binary);
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         private static readonly Dictionary<string, string> PowerPlanGuids = new(StringComparer.OrdinalIgnoreCase)
@@ -360,14 +486,13 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
         public static string? ResolvePowerPlanGuid(string modeName) =>
             PowerPlanGuids.TryGetValue(modeName?.Trim() ?? "", out var guid) ? guid : null;
 
-        public static void SetPowerMode(string modeName)
+        public static bool SetPowerMode(string modeName)
         {
             var guid = ResolvePowerPlanGuid(modeName);
-            if (guid != null)
-            {
-                RunCmd("powercfg", $"/setactive {guid}");
-                _lastPowerQueryUtc = DateTime.MinValue;
-            }
+            if (guid == null) return false;
+            bool ok = RunCmd("powercfg", $"/setactive {guid}");
+            if (ok) _lastPowerQueryUtc = DateTime.MinValue;
+            return ok;
         }
 
         public static string GetActivePowerMode()
@@ -661,6 +786,14 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             {
                 if (!IsPathSafeForMutation(path, out string full, restrictToUserProfile)) return 0;
                 string partPath = full + ".propc.part";
+                if (_partFileLocks.TryGetValue(partPath, out var partLock))
+                {
+                    lock (partLock)
+                    {
+                        if (_openPartStreams.TryGetValue(partPath, out var cached))
+                            return cached.Stream.Length;
+                    }
+                }
                 var info = new FileInfo(partPath);
                 return info.Exists ? info.Length : 0;
             }
@@ -686,6 +819,15 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             catch { return desiredPath; }
         }
 
+        private static void CloseCachedPartStreamLocked(string partPath)
+        {
+            if (_openPartStreams.TryRemove(partPath, out var cached))
+            {
+                try { cached.Stream.Flush(); } catch { }
+                try { cached.Stream.Dispose(); } catch { }
+            }
+        }
+
         public static bool CommitUploadedFileWithHash(string path, string expectedSha256Hex, bool restrictToUserProfile = false)
         {
             try
@@ -698,6 +840,7 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
                 object partLock = _partFileLocks.GetOrAdd(partPath, _ => new object());
                 lock (partLock)
                 {
+                    CloseCachedPartStreamLocked(partPath);
                     if (!File.Exists(partPath)) return false;
                     string actual = ComputeStreamSha256Hex(partPath);
                     if (!string.Equals(actual, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -723,10 +866,12 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
                 {
                     lock (partLock)
                     {
+                        CloseCachedPartStreamLocked(partPath);
                         if (File.Exists(partPath)) File.Delete(partPath);
                     }
                     return true;
                 }
+                CloseCachedPartStreamLocked(partPath);
                 if (File.Exists(partPath)) File.Delete(partPath);
                 return true;
             }
@@ -793,23 +938,35 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             catch { return ""; }
         }
 
-        public static string ReadFileChunkBase64(string path, long offset, int length, bool restrictToUserProfile = false)
+        public static byte[] ReadFileChunkBytes(string path, long offset, int length, bool restrictToUserProfile = false)
         {
             try
             {
-                if (offset < 0 || length <= 0 || length > MaxChunkSliceBytes) return "";
-                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return "";
+                if (offset < 0 || length <= 0 || length > MaxChunkSliceBytes) return Array.Empty<byte>();
+                if (!IsPathSafeForRead(path, out string full, restrictToUserProfile)) return Array.Empty<byte>();
                 var info = new FileInfo(full);
-                if (!info.Exists || info.Length > MaxChunkedFileBytes || offset >= info.Length) return "";
+                if (!info.Exists || info.Length > MaxChunkedFileBytes || offset >= info.Length) return Array.Empty<byte>();
 
                 int toRead = (int)Math.Min(length, info.Length - offset);
                 byte[] buffer = new byte[toRead];
-                using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read, 262144);
                 fs.Seek(offset, SeekOrigin.Begin);
-                int read = fs.Read(buffer, 0, toRead);
-                return Convert.ToBase64String(buffer, 0, read);
+                int read = 0;
+                while (read < toRead)
+                {
+                    int n = fs.Read(buffer, read, toRead - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                return read == toRead ? buffer : buffer[..read];
             }
-            catch { return ""; }
+            catch { return Array.Empty<byte>(); }
+        }
+
+        public static string ReadFileChunkBase64(string path, long offset, int length, bool restrictToUserProfile = false)
+        {
+            byte[] raw = ReadFileChunkBytes(path, offset, length, restrictToUserProfile);
+            return raw.Length == 0 ? "" : Convert.ToBase64String(raw);
         }
 
         public static bool WriteFileBase64(string path, string base64, bool restrictToUserProfile = false)
@@ -843,15 +1000,30 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
                 object partLock = _partFileLocks.GetOrAdd(partPath, _ => new object());
                 lock (partLock)
                 {
-                    FileMode mode = offset == 0 ? FileMode.Create : FileMode.OpenOrCreate;
-                    using (var fs = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 262144))
+                    if (offset == 0 && _openPartStreams.ContainsKey(partPath))
+                        CloseCachedPartStreamLocked(partPath);
+
+                    var cached = _openPartStreams.GetOrAdd(partPath, p =>
                     {
-                        fs.Seek(offset, SeekOrigin.Begin);
-                        fs.Write(bytes);
-                    }
+                        FileMode mode = (offset == 0 || !File.Exists(p)) ? FileMode.Create : FileMode.OpenOrCreate;
+                        return new CachedPartStream
+                        {
+                            Stream = new FileStream(p, mode, FileAccess.Write, FileShare.Read, 262144),
+                            LastUsedTickMs = Environment.TickCount64,
+                        };
+                    });
+
+                    cached.Stream.Seek(offset, SeekOrigin.Begin);
+                    cached.Stream.Write(bytes);
+                    cached.LastUsedTickMs = Environment.TickCount64;
+
+                    // Keep zero-byte chunk writes materialized cleanly and close when final.
+                    if (bytes.Length == 0 || isFinal)
+                        cached.Stream.Flush();
 
                     if (isFinal)
                     {
+                        CloseCachedPartStreamLocked(partPath);
                         File.Move(partPath, fullPath, overwrite: true);
                         _partFileLocks.TryRemove(partPath, out _);
                     }
@@ -972,13 +1144,15 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
         }
 
         // ── Process / App management ─────────────────────────────────────────
-        public static void EmptyRecycleBin()
+        public static bool EmptyRecycleBin()
         {
             try
             {
-                SHEmptyRecycleBin(IntPtr.Zero, null, 0x00000001 | 0x00000002 | 0x00000004);
+                // S_OK (0) or E_UNEXPECTED when bin already empty (0x8000FFFF)
+                uint hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x00000001 | 0x00000002 | 0x00000004);
+                return hr == 0 || hr == 0x8000FFFF;
             }
-            catch { }
+            catch { return false; }
         }
 
         public static void OpenTaskManager() { try { using var _ = Process.Start("taskmgr.exe"); } catch { } }
@@ -1142,6 +1316,7 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             ["terminal"] = "wt.exe",
             ["vscode"] = "code.exe",
             ["taskmgr"] = "taskmgr.exe",
+            ["vlc"] = "vlc.exe",
         };
 
         public static string? ResolveLaunchExecutable(string? appName)
@@ -1159,7 +1334,28 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
                 using var _ = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
                 return true;
             }
-            catch { return false; }
+            catch
+            {
+                if (string.Equals(exe, "vlc.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string candidate in new[]
+                    {
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "VideoLAN", "VLC", "vlc.exe"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "VideoLAN", "VLC", "vlc.exe"),
+                        "wmplayer.exe",
+                    })
+                    {
+                        try
+                        {
+                            if (candidate.Contains('\\') && !File.Exists(candidate)) continue;
+                            using var _ = Process.Start(new ProcessStartInfo(candidate) { UseShellExecute = true });
+                            return true;
+                        }
+                        catch { }
+                    }
+                }
+                return false;
+            }
         }
 
         public static string TakeScreenshot(string? displayId = null)
@@ -1219,25 +1415,26 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
         }
 
         // ── Network helpers ──────────────────────────────────────────────────
-        public static void FlushDns() => RunCmd("ipconfig", "/flushdns");
+        public static bool FlushDns() => RunCmd("ipconfig", "/flushdns");
 
         public static void OpenCDrive() =>
             Process.Start(new ProcessStartInfo("explorer.exe", "C:\\") { UseShellExecute = true });
 
         // ── Helpers ──────────────────────────────────────────────────────────
-        private static void RunCmd(string exe, string args)
+        private static bool RunCmd(string exe, string args)
         {
             try
             {
-                Process.Start(new ProcessStartInfo(exe, args)
+                using var proc = Process.Start(new ProcessStartInfo(exe, args)
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
-                })?.WaitForExit(10_000);
+                });
+                return proc != null && proc.WaitForExit(10_000) && proc.ExitCode == 0;
             }
-            catch { }
+            catch { return false; }
         }
     }
 
@@ -1385,12 +1582,20 @@ if ($res -ne [Windows.Devices.Radios.RadioAccessStatus]::Allowed) {{ exit 4 }}
             return (percent, isCharging, hasBattery);
         }
 
+        private static int _gpuRefreshRunning;
+
         private static double GetGpuLoadCached()
         {
-            if ((DateTime.UtcNow - _lastGpuQueryUtc).TotalSeconds < 4)
-                return _cachedGpuLoad;
-            _lastGpuQueryUtc = DateTime.UtcNow;
-            _cachedGpuLoad = GetGpuLoad();
+            if ((DateTime.UtcNow - _lastGpuQueryUtc).TotalSeconds >= 5 &&
+                System.Threading.Interlocked.CompareExchange(ref _gpuRefreshRunning, 1, 0) == 0)
+            {
+                _lastGpuQueryUtc = DateTime.UtcNow;
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { _cachedGpuLoad = GetGpuLoad(); }
+                    finally { System.Threading.Interlocked.Exchange(ref _gpuRefreshRunning, 0); }
+                });
+            }
             return _cachedGpuLoad;
         }
 

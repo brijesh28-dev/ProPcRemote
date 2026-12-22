@@ -66,6 +66,7 @@ class CategoryDetailScreen extends ConsumerWidget {
             ] else if (category.id == 'audio') ...[
               MediaSection(
                 isPlaying: state.isPlaying,
+                isConnected: state.isConnected,
                 volume: state.volume,
                 isMuted: state.isMuted,
                 songName: state.songName,
@@ -73,6 +74,7 @@ class CategoryDetailScreen extends ConsumerWidget {
                 onPlayPause: vm.togglePlayPause,
                 onPrevious: vm.skipPrev,
                 onNext: vm.skipNext,
+                onVolumeChangeStart: (_) => vm.beginVolumeDrag(),
                 onVolumeChanged: vm.setVolume,
                 onVolumeChangeEnd: vm.commitVolume,
                 onMuteToggle: vm.toggleMute,
@@ -81,8 +83,11 @@ class CategoryDetailScreen extends ConsumerWidget {
             ] else if (category.id == 'display') ...[
               DisplaySection(
                 brightness: state.brightness,
+                brightnessSupported: state.brightnessSupported,
+                isConnected: state.isConnected,
                 selectedDisplay: state.selectedDisplay,
                 availableDisplays: state.availableDisplays,
+                onBrightnessChangeStart: (_) => vm.beginBrightnessDrag(),
                 onBrightnessChanged: vm.setBrightness,
                 onBrightnessChangeEnd: vm.commitBrightness,
                 onDisplayChanged: vm.selectDisplay,

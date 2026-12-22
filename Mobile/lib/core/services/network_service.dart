@@ -40,6 +40,7 @@ class NetworkService extends Notifier<NetworkState> {
   bool _isConnecting = false;
   bool _authFailed = false;
   bool _supportsBin3 = false;
+  bool _supportsGet3 = false;
   int _connectionEpoch = 0;
   int _reconnectAttempts = 0;
   int _pingsSinceLastRx = 0;
@@ -57,6 +58,7 @@ class NetworkService extends Notifier<NetworkState> {
   Stream<IncomingFileOffer> get incomingFileOffers => _offerController.stream;
   Stream<String> get cancelledOfferIds => _cancelledOfferController.stream;
   bool get supportsBin3 => _supportsBin3;
+  bool get supportsGet3 => _supportsGet3;
 
   static const String _lastHostPrefKey = 'last_pc_host';
   static const String _lastPortPrefKey = 'last_pc_port';
@@ -368,6 +370,7 @@ class NetworkService extends Notifier<NetworkState> {
     _isConnecting = true;
     final epoch = ++_connectionEpoch;
     _supportsBin3 = false;
+    _supportsGet3 = false;
 
     try {
       if (_deviceId == null || _pubKeyB64 == null) {
@@ -518,9 +521,10 @@ class NetworkService extends Notifier<NetworkState> {
           _startHeartbeat(epoch);
           _log('READY3 — Encrypted bridge active with $host ($ip)');
           unawaited(sendQuery('CAPS:BIN3').then((rsp) {
-            if (epoch == _connectionEpoch && rsp == 'BIN3') {
+            if (epoch == _connectionEpoch && rsp != null && rsp.contains('BIN3')) {
               _supportsBin3 = true;
-              _log('Negotiated BIN3 binary framing support.');
+              _supportsGet3 = rsp.contains('GET3');
+              _log('Negotiated BIN3 framing (get3=$_supportsGet3).');
             }
           }));
           return;
@@ -651,6 +655,17 @@ class NetworkService extends Notifier<NetworkState> {
         data: data,
       );
 
+  Future<RemoteResult<Uint8List>> sendBinaryGetChunk({
+    required String path,
+    required int offset,
+    required int length,
+  }) =>
+      _transport.sendBinaryGetChunk(
+        path: path,
+        offset: offset,
+        length: length,
+      );
+
   static bool shouldTriggerDeadPeerWatchdog({
     required Duration elapsedSinceRx,
     required int pingsSinceLastRx,
@@ -705,6 +720,7 @@ class NetworkService extends Notifier<NetworkState> {
     _heartbeatTimer?.cancel();
     _transport.closeSocketOnlySync();
     _supportsBin3 = false;
+    _supportsGet3 = false;
     _completeAuth(false);
 
     state = state.copyWith(
@@ -746,6 +762,7 @@ class NetworkService extends Notifier<NetworkState> {
     _heartbeatTimer?.cancel();
     _discovery.stop();
     _supportsBin3 = false;
+    _supportsGet3 = false;
     await _transport.dispose();
     _completeAuth(false);
 

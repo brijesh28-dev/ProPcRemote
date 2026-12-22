@@ -159,7 +159,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         section: 'Preferences',
         icon: Icons.folder_copy_outlined,
         title: 'File Transfers',
-        description: 'Large file prompts & interrupted transfer resume',
+        description: 'Auto-receive PC files & interrupted transfer resume',
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
@@ -198,6 +198,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           context,
           MaterialPageRoute(builder: (_) => const AdvancedSettingsScreen()),
         ),
+      ),
+      _SettingItem(
+        section: 'Diagnostics',
+        icon: Icons.mail_outline_rounded,
+        title: 'Report Issue / Email',
+        description: 'Send a bug report directly to ${RatingDialog.reportEmail}',
+        onTap: () => RatingDialog.showReportIssueDialog(context),
       ),
       _SettingItem(
         section: 'Diagnostics',
