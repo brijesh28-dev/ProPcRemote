@@ -1242,7 +1242,7 @@ namespace ProPcRemote
         private void ReportIssue_Click(object s, RoutedEventArgs e)
         {
             string subject = "Pro PC Remote Issue Report";
-            string body = $"Version: 1.0.0\nOS: {Environment.OSVersion}\n\nDescribe the issue:\n";
+            string body = $"Version: 1.0.1\nOS: {Environment.OSVersion}\n\nDescribe the issue:\n";
             string mailto = BuildReportMailtoUri(ReportEmailAddress, subject, body);
             try
             {

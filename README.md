@@ -5,7 +5,7 @@
 <br/><br/>
 
 [![CI](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml/badge.svg)](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml)
-[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.0)
+[![Release v1.0.1](https://img.shields.io/badge/Release-v1.0.1-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.1)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0--windows-512BD4?style=flat-square&logo=dotnet)](PC/ProPcRemote.csproj)
 [![Flutter](https://img.shields.io/badge/Flutter-Dart%203-02569B?style=flat-square&logo=flutter)](Mobile/pubspec.yaml)
 [![Protocol v3](https://img.shields.io/badge/Protocol-v3%20E2E-18181B?style=flat-square)](#protocol-v3--security)
@@ -13,8 +13,8 @@
 
 **End-to-end encrypted Windows 10/11 companion host, headless CLI, and Flutter mobile remote over local Wi-Fi or hotspot.**
 
-[Download Windows Installer (`v1.0.0`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-windows-setup.exe) ·
-[Download Android APK (`v1.0.0`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-android.apk) ·
+[Download Windows Installer (`v1.0.1`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.1/ProPcRemote-v1.0.1-windows-setup.exe) ·
+[Download Android APK (`v1.0.1`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.1/ProPcRemote-v1.0.1-android.apk) ·
 [All Releases](https://github.com/brijesh28-dev/ProPcRemote/releases)
 
 </div>
@@ -29,12 +29,12 @@
 
 ---
 
-## Downloads (`v1.0.0`)
+## Downloads (`v1.0.1`)
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Windows 10/11 (x64)** | [`ProPcRemote-v1.0.0-windows-setup.exe`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-windows-setup.exe) | Self-contained Inno Setup 6 installer (WPF host + tray app + firewall setup) |
-| **Android (API 23+)** | [`ProPcRemote-v1.0.0-android.apk`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-android.apk) | Release Flutter APK with adaptive vector icon & hardware-backed key storage |
+| **Windows 10/11 (x64)** | [`ProPcRemote-v1.0.1-windows-setup.exe`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.1/ProPcRemote-v1.0.1-windows-setup.exe) | Self-contained Inno Setup 6 installer (WPF host + tray app + firewall setup) |
+| **Android (API 23+)** | [`ProPcRemote-v1.0.1-android.apk`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.1/ProPcRemote-v1.0.1-android.apk) | Release Flutter APK with adaptive vector icon & hardware-backed key storage |
 
 ---
 

@@ -4,7 +4,7 @@
 ; ═══════════════════════════════════════════════════════════════════════════
 
 #define AppName      "Pro PC Remote"
-#define AppVersion   "1.0.0"
+#define AppVersion   "1.0.1"
 #define AppPublisher "ProPcRemote"
 #define AppExeName   "ProPcRemote.exe"
 #define AppGUID      "{{8F3A2B7C-E4D1-4F9A-B2C6-1A3D5E7F9B2E}"
@@ -20,7 +20,7 @@ DefaultGroupName={#AppName}
 AllowNoIcons=yes
 LicenseFile=License.txt
 OutputDir=.\Output
-OutputBaseFilename=ProPcRemoteSetup
+OutputBaseFilename=ProPcRemote-v{#AppVersion}-windows-setup
 SetupIconFile=Assets\ProPcRemote.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 

@@ -935,7 +935,7 @@
                                        FontSize="15" FontWeight="Bold" Text="Pro PC Remote"/>
                             <TextBlock Foreground="{DynamicResource IsoTextSecondary}"
                                        FontSize="12" Margin="0,4,0,0"
-                                       Text="Version 1.0.0 · C# .NET 10 · WPF Isometric Edition · Protocol v2"/>
+                                       Text="Version 1.0.1 · C# .NET 10 · WPF Isometric Edition · Protocol v3"/>
                             <TextBlock Foreground="{DynamicResource IsoTextMuted}"
                                        FontSize="11" Margin="0,8,0,12" TextWrapping="Wrap"
                                        Text="Encrypted Windows companion host for the Pro PC Remote Android app."/>

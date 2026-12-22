@@ -174,7 +174,7 @@
                     <TextBlock Text="Pro PC Remote" FontSize="22" FontWeight="Bold"
                                Foreground="White"/>
                 </StackPanel>
-                <TextBlock Text="Setup — v1.0.0" FontSize="12"
+                <TextBlock Text="Setup — v1.0.1" FontSize="12"
                            Foreground="#505050" Margin="20,4,0,0"/>
             </StackPanel>
 
