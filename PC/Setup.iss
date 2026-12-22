@@ -21,7 +21,7 @@ AllowNoIcons=yes
 LicenseFile=License.txt
 OutputDir=.\Output
 OutputBaseFilename=ProPcRemoteSetup
-SetupIconFile=
+SetupIconFile=Assets\ProPcRemote.ico
 
 ; Compression
 Compression=lzma2/ultra64

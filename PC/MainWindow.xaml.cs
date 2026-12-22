@@ -749,7 +749,15 @@ namespace ProPcRemote
 
         private void SetupTray()
         {
-            _trayIcon = CreateIsometricTrayIcon();
+            try
+            {
+                var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/ProPcRemote.ico"));
+                _trayIcon = res != null ? new Icon(res.Stream) : CreateIsometricTrayIcon();
+            }
+            catch
+            {
+                _trayIcon = CreateIsometricTrayIcon();
+            }
             _tray = new System.Windows.Forms.NotifyIcon
             {
                 Icon = _trayIcon,

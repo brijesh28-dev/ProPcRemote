@@ -8,9 +8,15 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>Assets\ProPcRemote.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DefaultItemExcludes>$(DefaultItemExcludes);Cli\**;Tests\**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\ProPcRemote.ico" />
+    <Resource Include="Assets\ProPcRemote.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
