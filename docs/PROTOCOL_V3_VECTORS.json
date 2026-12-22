@@ -1,0 +1,22 @@
+{
+  "protocolVersion": 3,
+  "hkdfInfo": "ProPcRemote-v3",
+  "notes": "Placeholder deterministic vector inputs for cross-language C#/Dart verification. Populate expectedHex outputs using a reviewed reference implementation (Noise/HKDF-SHA256) before enabling Protocol v3.",
+  "vectors": [
+    {
+      "name": "transcript_and_hkdf_smoke",
+      "version": 3,
+      "negotiatedCaps": "binframe,pake,resume",
+      "authMode": "2",
+      "deviceId": "phone-vector-001",
+      "deviceName": "Vector Phone",
+      "pcIdPubB64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "mobIdPubB64": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "pcEphPubB64": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+      "mobEphPubB64": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+      "srvNonceB64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+      "mobNonceB64": "EBESExQVFhcYGRobHB0eHw==",
+      "expectedTranscript": "ProPcRemote-v3|3|binframe,pake,resume|2|phone-vector-001|Vector Phone|AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=|AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=|AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=|BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=|AQIDBAUGBwgJCgsMDQ4PEA==|EBESExQVFhcYGRobHB0eHw=="
+    }
+  ]
+}
