@@ -57,14 +57,8 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <Viewbox Width="34" Height="34" Margin="0,0,12,0">
-                            <Canvas Width="36" Height="36">
-                                <Polygon Points="18,2 32,10 18,18 4,10" Fill="{DynamicResource IsoPrimaryHover}"/>
-                                <Polygon Points="4,10 18,18 18,34 4,26" Fill="{DynamicResource IsoPrimary}"/>
-                                <Polygon Points="18,18 32,10 32,26 18,34" Fill="{DynamicResource IsoPrimaryLip}"/>
-                                <Polygon Points="18,7 23,10 18,13 13,10" Fill="#FFFFFF" Opacity="0.85"/>
-                            </Canvas>
-                        </Viewbox>
+                        <Image Source="{StaticResource ProPcRemoteVectorLogo}" Width="38" Height="38" Margin="0,0,10,0"
+                               RenderOptions.BitmapScalingMode="HighQuality"/>
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="Pro PC Remote"

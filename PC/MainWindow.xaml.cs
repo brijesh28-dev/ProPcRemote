@@ -26,9 +26,6 @@ namespace ProPcRemote
 
     public partial class MainWindow : Window
     {
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern bool DestroyIcon(IntPtr handle);
-
         private readonly NetworkServer _server = new(policyStore: ThemeManager.PolicyStore);
         private readonly ActivityLogStore _logStore = new();
         private readonly ObservableCollection<string> _visibleLogs = new();
@@ -744,20 +741,12 @@ namespace ProPcRemote
         }
 
         // ─────────────────────────────────────────────────────────────────
-        // System Tray (Programmatic Isometric Cube Icon + Rich Menu)
+        // System Tray (Multi-Res Tray Icon + Rich Menu)
         // ─────────────────────────────────────────────────────────────────
 
         private void SetupTray()
         {
-            try
-            {
-                var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/ProPcRemote.ico"));
-                _trayIcon = res != null ? new Icon(res.Stream) : CreateIsometricTrayIcon();
-            }
-            catch
-            {
-                _trayIcon = CreateIsometricTrayIcon();
-            }
+            _trayIcon = LoadTrayIcon();
             _tray = new System.Windows.Forms.NotifyIcon
             {
                 Icon = _trayIcon,
@@ -801,31 +790,16 @@ namespace ProPcRemote
             _tray.DoubleClick += (_, _) => ShowWindow();
         }
 
-        private static Icon CreateIsometricTrayIcon()
+        private static Icon LoadTrayIcon()
         {
-            using var bmp = new Bitmap(32, 32);
-            using var g = Graphics.FromImage(bmp);
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(System.Drawing.Color.Transparent);
-
-            using var topBrush = new SolidBrush(System.Drawing.Color.FromArgb(96, 165, 250));
-            using var leftBrush = new SolidBrush(System.Drawing.Color.FromArgb(59, 130, 246));
-            using var rightBrush = new SolidBrush(System.Drawing.Color.FromArgb(29, 78, 216));
-
-            g.FillPolygon(topBrush, new[] { new System.Drawing.Point(16, 2), new System.Drawing.Point(29, 9), new System.Drawing.Point(16, 16), new System.Drawing.Point(3, 9) });
-            g.FillPolygon(leftBrush, new[] { new System.Drawing.Point(3, 9), new System.Drawing.Point(16, 16), new System.Drawing.Point(16, 30), new System.Drawing.Point(3, 23) });
-            g.FillPolygon(rightBrush, new[] { new System.Drawing.Point(16, 16), new System.Drawing.Point(29, 9), new System.Drawing.Point(29, 23), new System.Drawing.Point(16, 30) });
-
-            IntPtr hIcon = bmp.GetHicon();
-            try
+            var resourceInfo = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Assets/ProPcRemoteTray.ico"));
+            if (resourceInfo != null)
             {
-                using var temp = System.Drawing.Icon.FromHandle(hIcon);
-                return (Icon)temp.Clone();
+                using var stream = resourceInfo.Stream;
+                return new Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize);
             }
-            finally
-            {
-                DestroyIcon(hIcon);
-            }
+            return (Icon)System.Drawing.SystemIcons.Application.Clone();
         }
 
         private void ShowWindow()

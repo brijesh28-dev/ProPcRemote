@@ -7,7 +7,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>propcremote-cli</AssemblyName>
-    <ApplicationIcon>..\Assets\ProPcRemote.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

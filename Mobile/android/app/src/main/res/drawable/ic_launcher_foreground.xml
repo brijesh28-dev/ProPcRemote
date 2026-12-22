@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 3D back depth rim (Mode 1 Ultra-Thin: 0.38dp) -->
+    <path
+        android:pathData="M41.3,30.59L44.5,28.09C45.21,27.54 46.16,27.33 47.14,27.5L64.06,30.6C66.18,30.98 67.9,33.04 67.9,35.2L67.9,74.8C67.9,75.87 67.46,76.81 66.7,77.41L63.5,79.91"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="0.38"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Primary front bezel (Mode 1 Ultra-Thin: 0.72dp) -->
+    <path
+        android:pathData="M43.94,30L60.86,33.1C62.98,33.48 64.7,35.54 64.7,37.7L64.7,77.3C64.7,79.45 62.98,80.88 60.86,80.5L43.94,77.4C41.82,77.02 40.1,74.96 40.1,72.8L40.1,33.2C40.1,31.05 41.82,29.62 43.94,30Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="0.72"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Top earpiece pill -->
+    <path
+        android:pathData="M49.74,35.16L55.06,36.14"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="0.65"
+        android:strokeLineCap="round" />
+
+    <!-- Bottom home gesture bar -->
+    <path
+        android:pathData="M48.66,74.37L56.14,75.73"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="0.6"
+        android:strokeLineCap="round" />
+
+    <!-- Solid pointer cursor -->
+    <path
+        android:pathData="M51.32,57.45C50.65,57.81 49.32,59.44 48.81,59.59C48.65,59.63 48.57,59.58 48.43,59.54C48.06,59.09 48.23,57.7 48.23,57.09L48.14,50.51C48.14,49.99 48.02,48.6 48.15,48.18C48.18,48.07 48.24,48.03 48.31,47.94C48.47,47.87 48.59,47.82 48.77,47.88C49.13,48 50.16,49.11 50.51,49.44C52.18,51 53.82,52.6 55.52,54.13C55.83,54.4 57.01,55.36 57.12,55.66C57.18,55.8 57.14,55.9 57.13,56.03C56.61,56.63 54.49,56.2 53.66,56.58C53.81,57.32 54.79,59.07 55.16,59.87C55.29,60.13 55.49,60.41 55.54,60.7C55.64,61.24 55.33,61.72 54.84,61.93C54.42,62.12 53.88,62.08 53.53,61.74C52.9,61.14 51.93,57.99 51.32,57.45Z"
+        android:fillColor="#FFFFFF" />
+
+</vector>

@@ -22,6 +22,7 @@ LicenseFile=License.txt
 OutputDir=.\Output
 OutputBaseFilename=ProPcRemoteSetup
 SetupIconFile=Assets\ProPcRemote.ico
+UninstallDisplayIcon={app}\{#AppExeName}
 
 ; Compression
 Compression=lzma2/ultra64

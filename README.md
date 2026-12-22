@@ -1,79 +1,109 @@
-# Pro PC Remote
+<div align="center">
+
+<img src="docs/assets/hero-banner.png" alt="Pro PC Remote — Protocol v3 Encrypted PC & Mobile Companion" width="100%" />
+
+<br/><br/>
 
 [![CI](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml/badge.svg)](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10.0--windows-512BD4)](PC/ProPcRemote.csproj)
-[![Flutter](https://img.shields.io/badge/Flutter-Dart%203-02569B)](Mobile/pubspec.yaml)
+[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.0)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0--windows-512BD4?style=flat-square&logo=dotnet)](PC/ProPcRemote.csproj)
+[![Flutter](https://img.shields.io/badge/Flutter-Dart%203-02569B?style=flat-square&logo=flutter)](Mobile/pubspec.yaml)
+[![Protocol v3](https://img.shields.io/badge/Protocol-v3%20E2E-3B82F6?style=flat-square)](#protocol-v3--security)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-**Pro PC Remote** is an open-source, end-to-end encrypted remote control suite for **Windows 10/11** and **Android/Flutter**. It lets you control your Windows PC over your local network with a multi-touch trackpad, full keyboard & modifier chords, media/volume/display controls, running app management, system telemetry, screen capture, and chunked bi-directional file transfers—all protected by **Protocol v2** (X25519 + HKDF-SHA256 + AES-256-GCM).
+**End-to-end encrypted Windows 10/11 companion host, headless CLI, and Flutter mobile remote over local Wi-Fi or hotspot.**
+
+[Download Windows Installer (`v1.0.0`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-windows-setup.exe) ·
+[Download Android APK (`v1.0.0`)](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-android.apk) ·
+[All Releases](https://github.com/brijesh28-dev/ProPcRemote/releases)
+
+</div>
+
+---
+
+## Visual Overview
+
+<div align="center">
+  <img src="docs/assets/demo-overview.gif" alt="Pro PC Remote Desktop Control Deck and Mobile Companion Demo" width="100%" />
+</div>
+
+---
+
+## Downloads (`v1.0.0`)
+
+| Platform | Package | Notes |
+| :--- | :--- | :--- |
+| **Windows 10/11 (x64)** | [`ProPcRemote-v1.0.0-windows-setup.exe`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-windows-setup.exe) | Self-contained Inno Setup 6 installer (WPF host + tray app + firewall setup) |
+| **Android (API 23+)** | [`ProPcRemote-v1.0.0-android.apk`](https://github.com/brijesh28-dev/ProPcRemote/releases/download/v1.0.0/ProPcRemote-v1.0.0-android.apk) | Release Flutter APK with adaptive vector icon & hardware-backed key storage |
+
+---
+
+## Protocol v3 & Security
+
+<div align="center">
+  <img src="docs/assets/protocol-v3-flow.gif" alt="Protocol v3 Mutual Handshake and Priority Binary Channels" width="100%" />
+</div>
+
+1. **Discovery (`UDP 45555`)**: Mobile discovers LAN hosts via `PROPC_DISCOVER` / `PROPC_ACK`, scans the pairing QR payload, or connects to a saved PC profile with **Wake-on-LAN (WoL)** support.
+2. **Mutual Identity Handshake (`TCP 45556`)**: Protocol v3 (`HELLO3` → `WELCOME3` → `AUTH3` → `READY3`) binds static identity keys, ephemeral X25519 keys, device ID, capabilities, and nonces into an HKDF-SHA256 transcript (`AES-256-GCM`), with backward-compatible Protocol v2 support.
+3. **Prioritized Binary Framing (`BinaryFrameCodec`)**: Replaces double-Base64 lines with length-prefixed encrypted binary frames across three lanes so bulk transfers never stall cursor or presentation input:
+   - `0x01` **Control** — Auth confirmation, commands, responses, and policy updates
+   - `0x02` **Input (Priority)** — 60 Hz mouse deltas, keyboard chords, and presentation slides
+   - `0x03` **Bulk** — 4x pipelined 1 MB file chunks with SHA-256 integrity checks
+
+See [docs/PROTOCOL_V3.md](docs/PROTOCOL_V3.md) and [docs/PROTOCOL_V2.md](docs/PROTOCOL_V2.md) for wire layouts and shared test vectors.
 
 ---
 
 ## Features
 
-### Windows Companion & CLI (`PC/`)
-- **WPF Desktop Host + System Tray**: Live connection state, pause/disconnect controls, PIN countdown & one-click copy, clickable LAN IPv4 addresses, paired device allowlist with individual revocation, filterable/exportable logs, and Windows startup toggle (`asInvoker`).
-- **Headless CLI (`propcremote-cli`)**: Run the encrypted server headless (`serve --safe-mode --user-files-only`), inspect live system telemetry (`sysinfo`), generate pairing PINs/QRs (`pin`, `qr --json`), and manage paired devices (`devices`, `revoke`).
-- **Granular Host Controls & Safe Mode**: Core Audio COM master volume/mute, brightness & screen sleep, running process inspection/focus/close/kill, clipboard sync, screenshot capture, and chunked atomic file transfers.
-- **Safety Policies**: Safe Mode, toggleable `AllowInput`, `AllowFileAccess`, `AllowPowerControls`, optional `RestrictFilesToUserProfile`, and symlink/junction/sensitive-directory guards (`%LOCALAPPDATA%\ProPcRemote` blocked).
+### Windows Companion & Headless CLI (`PC/`)
+- **WPF Control Deck & System Tray**: Dark (`IsoDark`) and Light (`IsoLight`) themes, multi-resolution vector app & tray branding, live CPU/RAM/Disk/GPU/battery telemetry, clickable LAN IPv4 chips, and bridge pause/disconnect controls.
+- **Device Trust & Policy Gates**: 6-digit PIN + QR pairing, DPAPI-encrypted 5-device allowlist with per-device permissions, Safe Mode, and toggleable `AllowInput`, `AllowFileAccess`, `AllowPowerControls`, and `RestrictFilesToUserProfile` guards.
+- **Persistent Activity Log**: Category, date, time-window, session, and keyword filters with clipboard copy and `.txt` / `.log` / `.csv` export.
+- **Headless CLI (`propcremote-cli`)**: Run `serve --safe-mode --user-files-only`, inspect `sysinfo`, generate `pin` / `qr --json`, and manage `devices` / `revoke` from any terminal.
 
 ### Mobile Companion (`Mobile/`)
-- **Multi-Touch Trackpad & Keyboard**: 1-finger pointer movement (60 Hz delta coalescing), 2-finger vertical scroll & right-click, Drag Lock, `Ctrl`/`Alt`/`Shift`/`Win` sticky ModifierBar chords, expandable F1–F12 keys, and phone clipboard paste.
-- **System Controls Hub**: Favoritable actions, search across categories and commands, live PC screenshot preview modal (`InteractiveViewer`), running app manager, audio/mute sliders, and biometric + dialog confirmation gates for destructive actions.
-- **File Browser & Chunked Transfers**: Browse Windows drives, create folders, rename, delete, inspect file metadata, download to phone storage, upload files from phone via `file_picker`, and track pauseable transfers.
-- **Security & UX**: Hardware-backed credential storage (`flutter_secure_storage`), optional biometric app unlock (`local_auth`), Dark & Light Material themes (`AppPalette`), `Reduce Motion` accessibility support, QR pairing + Manual IP fallback, and Protocol v2 diagnostics viewer.
+- **60 Hz Trackpad & Keyboard**: Smooth 1-finger delta coalescing, 2-finger scroll & right-click, Drag Lock, sticky `Ctrl`/`Alt`/`Shift`/`Win` modifier chords, F1–F12 keys, and phone clipboard paste.
+- **Presentation Mode & Custom Macro Deck**: Slide navigation / blackout deck inside the touchpad workspace plus customizable multi-key shortcut tiles (`CustomMacro`).
+- **System Controls & Live Preview**: Quick power/lock actions (gated by biometric + confirmation dialog), audio/brightness sliders, running window/app manager, and interactive PC screenshot viewer.
+- **Files, Share-to-PC & Wake-on-LAN**: Browse Windows drives, download into Android Downloads, upload via `file_picker` or Android **Share-to-PC** system share sheet, manage chunked transfers, and wake saved PCs over LAN.
 
 ---
 
-## Architecture
-
-```mermaid
-flowchart LR
-    Mobile["Mobile App (Flutter + Riverpod MVVM)"] <-->|"UDP 45555 Discovery\n(PROPC_DISCOVER / PROPC_ACK)"| PCNet["PC NetworkServer (.NET 10)"]
-    Mobile <-->|"TCP 45556 Protocol v2\nWELCOME2 / AUTH2 + AES-256-GCM"| PCNet
-    PCNet --> Dispatcher["CommandDispatcher\n(Ordered Input Channel + Policy Gates)"]
-    Dispatcher --> Sys["Input / Core Audio / Display / Apps / File I/O"]
-    PCNet <--> Pairing["PairingService\n(DPAPI 5-Device Allowlist + PIN/QR)"]
-```
-
-1. **Discovery & Pairing**: Mobile broadcasts `PROPC_DISCOVER` over UDP `45555` (or scans a v2 QR payload / enters LAN IP manually).
-2. **Encrypted Session (Protocol v2)**: Every TCP connection on port `45556` runs a fresh ephemeral X25519 key exchange (`WELCOME2` → `AUTH2`) paired with HMAC-SHA256 transcript verification and directional HKDF-SHA256 `AES-256-GCM` keys (`M2P` / `P2M`). See [docs/PROTOCOL_V2.md](docs/PROTOCOL_V2.md) for byte layouts and wire framing.
-
----
-
-## Quick Start
+## Quick Start (Build From Source)
 
 ### Prerequisites
-- **Windows Host & CLI**: Windows 10/11 (x64), [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (`net10.0-windows`).
-- **Mobile App**: [Flutter SDK](https://docs.flutter.dev/get-started/install) (Dart SDK `^3.11.5`), Android SDK (API 23+ `minSdk` for biometric hardware storage).
+- **Windows Host & CLI**: Windows 10/11 (x64), [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (`net10.0-windows`), [Inno Setup 6](https://jrsoftware.org/isinfo.php) (for installer packaging).
+- **Mobile Client**: [Flutter SDK](https://docs.flutter.dev/get-started/install) (Dart `^3.11.5`), Android SDK (API 23+ `minSdk`).
 
-### 1. Run & Test the Windows Host & CLI
+### Windows Host, CLI & Installer
 
 ```powershell
-# Run PC unit & loopback integration tests (xUnit)
-dotnet test PC/Tests/ProPcRemote.Tests.csproj
+# Run architecture guard & xUnit tests
+./scripts/check_architecture.ps1
+dotnet test PC/Tests/ProPcRemote.Tests.csproj -c Release
 
-# Launch the WPF Windows companion app
+# Launch WPF app or headless CLI
 dotnet run --project PC/ProPcRemote.csproj
-
-# Or run headless CLI subcommands
 dotnet run --project PC/Cli/ProPcRemote.Cli.csproj -- status
-dotnet run --project PC/Cli/ProPcRemote.Cli.csproj -- qr --json
-dotnet run --project PC/Cli/ProPcRemote.Cli.csproj -- serve --safe-mode
+
+# Publish self-contained win-x64 binaries & compile Inno Setup installer
+dotnet publish PC/ProPcRemote.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o PC/Dist
+dotnet publish PC/Cli/ProPcRemote.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o PC/Cli/Dist
+iscc PC/Setup.iss
 ```
 
-### 2. Analyze, Test & Build the Mobile App
+### Mobile (Flutter)
 
 ```powershell
 cd Mobile
 flutter pub get
 
-# Static analysis & widget/unit tests
+# Static analysis, unit/widget tests & Release APK
 flutter analyze --fatal-infos
 flutter test
-
-# Build Android debug APK
-flutter build apk --debug
+flutter build apk --release
 ```
 
 ---
@@ -83,35 +113,37 @@ flutter build apk --debug
 ```text
 ProPcRemote/
 ├── PC/                         # Windows host (.NET 10 WPF + WinForms tray)
+│   ├── Assets/                 # Multi-res .ico, tray .ico, 1024px .png & .svg
 │   ├── Backend/                # CryptoService, PairingService, CommandDispatcher, SystemControllers
-│   ├── Cli/                    # Headless CLI tool (propcremote-cli)
+│   ├── Cli/                    # Headless CLI (propcremote-cli)
 │   ├── Tests/                  # xUnit unit & loopback protocol integration tests
-│   ├── Themes/                 # Fluent-inspired Light & Dark WPF resource dictionaries
-│   ├── NetworkServer.cs        # Bounded-frame TCP/UDP Protocol v2 transport
-│   ├── MainWindow.xaml(.cs)    # Desktop dashboard, pairing QR, device allowlist & logs
+│   ├── Themes/                 # IsoDark & IsoLight WPF resource dictionaries
+│   ├── NetworkServer.cs        # Protocol v2/v3 TCP & UDP transport
 │   └── Setup.iss               # Inno Setup 6 installer script
 ├── Mobile/                     # Cross-platform Flutter client (Riverpod 3.x MVVM)
-│   ├── lib/core/               # Cryptography, Protocol v2 codec, CredentialStore, NetworkService, Themes
-│   ├── lib/presentation/       # Dashboard, Touchpad, Controls, Files, Settings & QR Scanner UI
-│   └── test/                   # Unit, ViewModel, crypto, storage migration & widget tests
+│   ├── android/ & ios/         # Adaptive vector launcher icons & iOS AppIcon set
+│   ├── assets/icon/            # Master SVG & 1024x1024 mobile icon assets
+│   ├── lib/core/               # Protocol v2/v3 codecs, crypto, storage & services
+│   ├── lib/data/               # Transport, WoL, file repositories & transfer queue
+│   ├── lib/presentation/       # Dashboard, Touchpad, Presentation, Controls, Macros, Files, Settings
+│   └── test/                   # Unit, crypto, transport, ViewModel & widget tests
 ├── docs/
-│   └── PROTOCOL_V2.md          # Wire protocol & cryptographic specification
-├── .github/
-│   ├── workflows/ci.yml        # Automated .NET & Flutter CI
-│   └── ISSUE_TEMPLATE/         # Bug & feature templates
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── CODE_OF_CONDUCT.md
-└── LICENSE
+│   ├── assets/                 # README banner & animated showcase GIFs
+│   ├── PROTOCOL_V2.md          # Protocol v2 specification
+│   └── PROTOCOL_V3.md          # Protocol v3 specification & binary framing
+├── scripts/
+│   └── check_architecture.ps1  # Cross-repo architecture fitness check
+└── .github/workflows/ci.yml    # Automated .NET 10 & Flutter CI
 ```
 
 ---
 
-## Documentation
+## Documentation & Policies
 
-- [Protocol v2 Specification](docs/PROTOCOL_V2.md) — Key exchange, directional AES-256-GCM framing, auth modes, and command namespaces.
+- [Protocol v3 Specification](docs/PROTOCOL_V3.md) — Mutual identity handshake, HKDF schedule, and prioritized binary framing.
+- [Protocol v2 Specification](docs/PROTOCOL_V2.md) — Legacy encrypted line protocol.
 - [Security Policy](SECURITY.md) — Threat model, LAN safeguards, Safe Mode guarantees, and vulnerability reporting.
-- [Contributing Guide](CONTRIBUTING.md) — Architecture rules, local test gates, and pull request workflow.
+- [Contributing Guide](CONTRIBUTING.md) — Architecture boundaries, local test gates, and PR checklist.
 
 ---
 

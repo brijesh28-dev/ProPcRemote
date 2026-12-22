@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\ProPcRemote.ico" />
-    <Resource Include="Assets\ProPcRemote.png" />
+    <Resource Include="Assets\ProPcRemoteTray.ico" />
   </ItemGroup>
 
   <ItemGroup>
