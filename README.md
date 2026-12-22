@@ -8,8 +8,8 @@
 [![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.0)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0--windows-512BD4?style=flat-square&logo=dotnet)](PC/ProPcRemote.csproj)
 [![Flutter](https://img.shields.io/badge/Flutter-Dart%203-02569B?style=flat-square&logo=flutter)](Mobile/pubspec.yaml)
-[![Protocol v3](https://img.shields.io/badge/Protocol-v3%20E2E-3B82F6?style=flat-square)](#protocol-v3--security)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+[![Protocol v3](https://img.shields.io/badge/Protocol-v3%20E2E-18181B?style=flat-square)](#protocol-v3--security)
+[![License: MIT](https://img.shields.io/badge/License-MIT-52525B?style=flat-square)](LICENSE)
 
 **End-to-end encrypted Windows 10/11 companion host, headless CLI, and Flutter mobile remote over local Wi-Fi or hotspot.**
 
