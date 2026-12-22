@@ -34,11 +34,9 @@ class SettingsRow extends StatelessWidget {
       description: description,
       trailing: Builder(
         builder: (context) {
-          final p = context.palette;
           return Switch.adaptive(
             value: value,
             onChanged: onChanged,
-            activeThumbColor: p.primary,
           );
         },
       ),
@@ -119,11 +117,11 @@ class SettingsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Material(
-      color: p.surface,
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
           child: Row(
             children: [
               Container(

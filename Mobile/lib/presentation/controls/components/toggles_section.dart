@@ -75,7 +75,6 @@ class TogglesSection extends StatelessWidget {
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.border),
             ),
             child: Row(
               children: ['Saver', 'Balanced', 'Performance'].map((mode) {
@@ -89,11 +88,6 @@ class TogglesSection extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: isSelected ? p.primaryTint : Colors.transparent,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isSelected
-                              ? p.primary.withValues(alpha: 0.45)
-                              : Colors.transparent,
-                        ),
                       ),
                       alignment: Alignment.center,
                       child: Text(
@@ -126,10 +120,7 @@ class TogglesSection extends StatelessWidget {
     final p = context.palette;
     return Material(
       color: p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: p.border),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
@@ -169,12 +160,7 @@ class TogglesSection extends StatelessWidget {
     final p = context.palette;
     return Material(
       color: isActive ? p.primaryTint : p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(
-          color: isActive ? p.primary.withValues(alpha: 0.45) : p.border,
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
@@ -209,7 +195,6 @@ class TogglesSection extends StatelessWidget {
               ),
               Switch.adaptive(
                 value: isActive,
-                activeThumbColor: p.primary,
                 onChanged: (_) => onTap(),
               ),
             ],

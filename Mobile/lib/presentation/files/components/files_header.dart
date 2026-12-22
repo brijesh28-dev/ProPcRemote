@@ -189,8 +189,7 @@ class _FilesHeaderState extends State<FilesHeader> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: p.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.border),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               children: [
@@ -228,7 +227,6 @@ class _FilesHeaderState extends State<FilesHeader> {
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.border),
             ),
             child: Row(
               children: [

@@ -173,7 +173,7 @@ class RemoteSocketTransport {
     required int offset,
     required bool isFinal,
     required Uint8List data,
-    Duration timeout = const Duration(seconds: 20),
+    Duration timeout = const Duration(seconds: 60),
   }) async {
     final sock = _socket;
     if (sock == null || !_handshakeComplete || !crypto.isReady) {

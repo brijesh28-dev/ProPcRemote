@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/app_providers.dart';
 import '../core/services/network_service.dart';
 import '../core/theme/app_colors.dart';
+import 'common/large_upload_dialog.dart';
 import 'controls/system_controls_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'files/file_browser_screen.dart';
@@ -38,6 +39,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   static const MethodChannel _shareChannel = MethodChannel('com.propc.remote/share');
   bool _isLocked = false;
   bool _authenticating = false;
+  Map<String, String>? _pendingShare;
+  bool _deliveringShare = false;
+  bool _shownWaitNoticeForShare = false;
 
   @override
   void initState() {
@@ -54,15 +58,37 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
   Future<void> _checkPendingAndroidShare() async {
     try {
-      final raw = await _shareChannel.invokeMapMethod<String, String>('consumePendingShare');
-      if (!mounted || raw == null) return;
-      final net = ref.read(networkServiceProvider);
-      if (!net.isConnected) {
+      if (_pendingShare == null) {
+        final raw = await _shareChannel.invokeMapMethod<String, String>('consumePendingShare');
+        if (!mounted || raw == null) return;
+        _pendingShare = raw;
+        _shownWaitNoticeForShare = false;
+      }
+      await _deliverPendingShareIfReady();
+    } catch (_) {
+      // Share channel is Android-only; ignore MissingPluginException in tests/iOS.
+    }
+  }
+
+  Future<void> _deliverPendingShareIfReady() async {
+    if (!mounted || _pendingShare == null || _deliveringShare || _isLocked) return;
+    final net = ref.read(networkServiceProvider);
+    if (!net.isConnected) {
+      if (!_shownWaitNoticeForShare) {
+        _shownWaitNoticeForShare = true;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Connect to your PC to deliver shared item')),
         );
-        return;
       }
+      return;
+    }
+
+    _deliveringShare = true;
+    final raw = _pendingShare!;
+    _pendingShare = null;
+    _shownWaitNoticeForShare = false;
+
+    try {
       final kind = raw['type'];
       if (kind == 'text') {
         final text = (raw['text'] ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
@@ -78,12 +104,33 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         final uri = raw['uri'] ?? '';
         final fileName = raw['fileName'] ?? 'shared_file';
         if (uri.isNotEmpty) {
-          ref.read(mainTabProvider.notifier).setTab(3);
-          unawaited(ref.read(filesViewModelProvider.notifier).uploadLocalFileToPc(uri, fileName));
+          final filesVm = ref.read(filesViewModelProvider.notifier);
+          await filesVm.uploadLocalFileToPc(
+            uri,
+            fileName,
+            confirmLargeUpload: (bytes) async {
+              if (!mounted || !ref.read(settingsViewModelProvider).confirmLargeFiles) {
+                ref.read(mainTabProvider.notifier).setTab(3);
+                filesVm.setTab(FilesTab.transfers);
+                return true;
+              }
+              final approved = await showLargeUploadApprovalDialog(
+                context,
+                fileCount: 1,
+                totalBytes: bytes,
+                fileName: fileName,
+              );
+              if (approved && mounted) {
+                ref.read(mainTabProvider.notifier).setTab(3);
+                filesVm.setTab(FilesTab.transfers);
+              }
+              return approved;
+            },
+          );
         }
       }
-    } catch (_) {
-      // Share channel is Android-only; ignore MissingPluginException in tests/iOS.
+    } finally {
+      _deliveringShare = false;
     }
   }
 
@@ -115,6 +162,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           .authenticate(reason: 'Unlock Pro PC Remote');
       if (mounted && ok) {
         setState(() => _isLocked = false);
+        unawaited(_deliverPendingShareIfReady());
       }
     } finally {
       _authenticating = false;
@@ -137,6 +185,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(next.statusMessage!)),
         );
+      }
+      if (!prev.isConnected && next.isConnected) {
+        unawaited(_deliverPendingShareIfReady());
       }
       final settings = ref.read(settingsViewModelProvider);
       if (!settings.connectionAlerts) return;

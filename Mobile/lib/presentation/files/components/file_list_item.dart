@@ -24,19 +24,12 @@ class FileListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Material(
-      color: isSelected ? p.primaryTint : p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(
-          color: isSelected ? p.primary.withValues(alpha: 0.45) : p.border,
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      color: isSelected ? p.primaryTint : Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
               if (isMultiSelect) ...[
@@ -52,7 +45,7 @@ class FileListItem extends StatelessWidget {
                     ),
                   ),
                   child: isSelected
-                      ? const Icon(Icons.check, color: Colors.white, size: 12)
+                      ? Icon(Icons.check, color: p.onPrimary, size: 12)
                       : null,
                 ),
                 const SizedBox(width: 12),

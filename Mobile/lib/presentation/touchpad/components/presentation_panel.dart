@@ -251,22 +251,19 @@ class _SlideNavButton extends StatelessWidget {
     final p = context.palette;
     return Material(
       color: primary ? p.primary : p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: primary ? p.primary : p.border),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: primary ? Colors.white : p.textPrimary, size: 32),
+            Icon(icon, color: primary ? p.onPrimary : p.textPrimary, size: 32),
             const SizedBox(height: 6),
             Text(
               label,
               style: TextStyle(
-                color: primary ? Colors.white : p.textPrimary,
+                color: primary ? p.onPrimary : p.textPrimary,
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
               ),

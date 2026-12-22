@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
+import '../common/grouped_surface.dart';
 import '../common/offline_banner.dart';
 import 'controls_viewmodel.dart';
 import 'components/controls_header.dart';
@@ -94,48 +95,40 @@ class SystemControlsScreen extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: matchingCommands.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, idx) {
-                          final cmd = matchingCommands[idx];
-                          return ListTile(
-                            tileColor: p.surface,
-                            shape: RoundedRectangleBorder(
-                              side: BorderSide(color: p.border),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            leading: Icon(
-                              cmd.icon,
-                              color: cmd.isDangerous ? p.error : p.primary,
-                              size: 20,
-                            ),
-                            title: Text(
-                              cmd.name,
-                              style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
+                      GroupedSurface(
+                        margin: const EdgeInsets.symmetric(horizontal: 16),
+                        dividerIndent: 52,
+                        children: [
+                          for (final cmd in matchingCommands)
+                            ListTile(
+                              leading: Icon(
+                                cmd.icon,
+                                color: cmd.isDangerous ? p.error : p.primary,
+                                size: 20,
                               ),
-                            ),
-                            trailing: IconButton(
-                              icon: Icon(
-                                cmd.isFavorite
-                                    ? Icons.star_rounded
-                                    : Icons.star_border_rounded,
-                                color: cmd.isFavorite
-                                    ? Colors.amberAccent
-                                    : p.textDisabled,
+                              title: Text(
+                                cmd.name,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
-                              onPressed: () => vm.toggleFavorite(cmd.id),
+                              trailing: IconButton(
+                                icon: Icon(
+                                  cmd.isFavorite
+                                      ? Icons.star_rounded
+                                      : Icons.star_border_rounded,
+                                  color: cmd.isFavorite
+                                      ? Colors.amberAccent
+                                      : p.textDisabled,
+                                ),
+                                onPressed: () => vm.toggleFavorite(cmd.id),
+                              ),
+                              onTap: () =>
+                                  confirmAndExecuteCommand(context, ref, cmd),
                             ),
-                            onTap: () =>
-                                confirmAndExecuteCommand(context, ref, cmd),
-                          );
-                        },
+                        ],
                       ),
                       const SizedBox(height: 20),
                     ],

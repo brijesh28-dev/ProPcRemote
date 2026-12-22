@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/grouped_surface.dart';
 import '../../settings/settings_viewmodel.dart';
 import '../controls_viewmodel.dart';
 
@@ -129,7 +130,7 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
                   .map(
                     (item) => ActionChip(
                       backgroundColor: p.surface,
-                      side: BorderSide(color: p.border),
+                      side: BorderSide.none,
                       avatar: Icon(item.$3, size: 16, color: p.primary),
                       label: Text(
                         item.$2,
@@ -186,7 +187,6 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
               decoration: BoxDecoration(
                 color: p.surface,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.border),
               ),
               child: Text(
                 state.isConnected
@@ -198,108 +198,100 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
               ),
             )
           else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final app = list[index];
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: app.responding ? p.success : p.error,
+            GroupedSurface(
+              dividerIndent: 32,
+              children: [
+                for (final app in list)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: app.responding ? p.success : p.error,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              app.title.isNotEmpty ? app.title : app.name,
-                              style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                app.title.isNotEmpty ? app.title : app.name,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              '${app.name} · PID ${app.pid} · ${app.memoryMb} MB',
-                              style: TextStyle(color: p.textMuted, fontSize: 11),
-                            ),
-                          ],
+                              Text(
+                                '${app.name} · PID ${app.pid} · ${app.memoryMb} MB',
+                                style: TextStyle(color: p.textMuted, fontSize: 11),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (!widget.showAllProcesses) ...[
+                        if (!widget.showAllProcesses) ...[
+                          IconButton(
+                            icon: Icon(
+                              Icons.minimize_rounded,
+                              size: 18,
+                              color: p.textSecondary,
+                            ),
+                            tooltip: 'Minimize window',
+                            onPressed: () => _runAndNotify(vm.minimizeApp(app.pid)),
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              Icons.crop_square_rounded,
+                              size: 17,
+                              color: p.textSecondary,
+                            ),
+                            tooltip: 'Maximize / restore window',
+                            onPressed: () => _runAndNotify(vm.maximizeApp(app.pid)),
+                          ),
+                        ],
                         IconButton(
                           icon: Icon(
-                            Icons.minimize_rounded,
+                            Icons.open_in_new_rounded,
+                            size: 18,
+                            color: p.primary,
+                          ),
+                          tooltip: 'Focus window',
+                          onPressed: () => _runAndNotify(vm.focusApp(app.pid)),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.close_rounded,
                             size: 18,
                             color: p.textSecondary,
                           ),
-                          tooltip: 'Minimize window',
-                          onPressed: () => _runAndNotify(vm.minimizeApp(app.pid)),
+                          tooltip: 'Close gracefully',
+                          onPressed: () => _runAndNotify(
+                            vm.closeApp(app.pid, isProcessView: widget.showAllProcesses),
+                          ),
                         ),
                         IconButton(
                           icon: Icon(
-                            Icons.crop_square_rounded,
-                            size: 17,
-                            color: p.textSecondary,
+                            Icons.cancel_outlined,
+                            size: 18,
+                            color: p.error,
                           ),
-                          tooltip: 'Maximize / restore window',
-                          onPressed: () => _runAndNotify(vm.maximizeApp(app.pid)),
+                          tooltip: 'Force kill',
+                          onPressed: () => _confirmKill(app),
                         ),
                       ],
-                      IconButton(
-                        icon: Icon(
-                          Icons.open_in_new_rounded,
-                          size: 18,
-                          color: p.primary,
-                        ),
-                        tooltip: 'Focus window',
-                        onPressed: () => _runAndNotify(vm.focusApp(app.pid)),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: p.textSecondary,
-                        ),
-                        tooltip: 'Close gracefully',
-                        onPressed: () => _runAndNotify(
-                          vm.closeApp(app.pid, isProcessView: widget.showAllProcesses),
-                        ),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          Icons.cancel_outlined,
-                          size: 18,
-                          color: p.error,
-                        ),
-                        tooltip: 'Force kill',
-                        onPressed: () => _confirmKill(app),
-                      ),
-                    ],
+                    ),
                   ),
-                );
-              },
+              ],
             ),
         ],
       ),

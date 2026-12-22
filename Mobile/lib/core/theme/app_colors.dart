@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 
-/// Centralized color tokens for Pro PC Remote's precision control-deck palette.
+/// Centralized color tokens for Pro PC Remote's monochrome slate palette.
 class AppColors {
-  static const Color background = Color(0xFF0E1013);
-  static const Color surface = Color(0xFF16191F);
-  static const Color surfaceDark = Color(0xFF111318);
+  static const Color background = Color(0xFF090A0D);
+  static const Color surface = Color(0xFF14161C);
+  static const Color surfaceDark = Color(0xFF101217);
 
-  static const Color primary = Color(0xFF3B82F6);
-  static const Color secondary = Color(0xFFF59E0B);
+  static const Color primary = Color(0xFFF4F4F5);
+  static const Color onPrimary = Color(0xFF090A0D);
+  static const Color secondary = Color(0xFFA1A1AA);
   static const Color success = Color(0xFF22C55E);
   static const Color error = Color(0xFFEF4444);
 
-  static const Color textPrimary = Color(0xFFF3F4F6);
-  static const Color textSecondary = Color(0xFFB0B7C3);
-  static const Color textMuted = Color(0xFF7D8593);
-  static const Color textDark = Color(0xFF4B5563);
+  static const Color textPrimary = Color(0xFFF4F4F5);
+  static const Color textSecondary = Color(0xFFA1A1AA);
+  static const Color textMuted = Color(0xFF71717A);
+  static const Color textDark = Color(0xFF52525B);
 
-  static const Color borderLight = Color(0x14FFFFFF);
+  static const Color borderLight = Color(0x12FFFFFF);
   static const Color borderMedium = Color(0x24FFFFFF);
   static const Color overlayLight = Color(0x0AFFFFFF);
-  static const Color primaryOverlay = Color(0x293B82F6);
-  static const Color secondaryOverlay = Color(0x29F59E0B);
+  static const Color primaryOverlay = Color(0x1AFFFFFF);
+  static const Color secondaryOverlay = Color(0x1AA1A1AA);
 }
 
 @immutable
@@ -29,6 +30,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color surface;
   final Color surfaceInset;
   final Color primary;
+  final Color onPrimary;
   final Color secondary;
   final Color success;
   final Color error;
@@ -46,6 +48,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.surface,
     required this.surfaceInset,
     required this.primary,
+    required this.onPrimary,
     required this.secondary,
     required this.success,
     required this.error,
@@ -60,39 +63,41 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   static const AppPalette dark = AppPalette(
-    background: Color(0xFF0E1013),
-    surface: Color(0xFF16191F),
-    surfaceInset: Color(0xFF111318),
-    primary: Color(0xFF3B82F6),
-    secondary: Color(0xFFF59E0B),
+    background: Color(0xFF090A0D),
+    surface: Color(0xFF14161C),
+    surfaceInset: Color(0xFF1C1F27),
+    primary: Color(0xFFF4F4F5),
+    onPrimary: Color(0xFF090A0D),
+    secondary: Color(0xFFA1A1AA),
     success: Color(0xFF22C55E),
     error: Color(0xFFEF4444),
-    textPrimary: Color(0xFFF3F4F6),
-    textSecondary: Color(0xFFB0B7C3),
-    textMuted: Color(0xFF7D8593),
-    textDisabled: Color(0xFF4B5563),
-    border: Color(0x14FFFFFF),
+    textPrimary: Color(0xFFF4F4F5),
+    textSecondary: Color(0xFFA1A1AA),
+    textMuted: Color(0xFF71717A),
+    textDisabled: Color(0xFF52525B),
+    border: Color(0x12FFFFFF),
     borderStrong: Color(0x24FFFFFF),
     overlay: Color(0x0AFFFFFF),
-    primaryTint: Color(0x293B82F6),
+    primaryTint: Color(0x18FFFFFF),
   );
 
   static const AppPalette light = AppPalette(
-    background: Color(0xFFF1F5F9),
+    background: Color(0xFFF4F4F6),
     surface: Color(0xFFFFFFFF),
-    surfaceInset: Color(0xFFE2E8F0),
-    primary: Color(0xFF2563EB),
-    secondary: Color(0xFFD97706),
+    surfaceInset: Color(0xFFEAECEF),
+    primary: Color(0xFF18181B),
+    onPrimary: Color(0xFFFFFFFF),
+    secondary: Color(0xFF52525B),
     success: Color(0xFF16A34A),
     error: Color(0xFFDC2626),
-    textPrimary: Color(0xFF0F172A),
-    textSecondary: Color(0xFF475569),
-    textMuted: Color(0xFF64748B),
-    textDisabled: Color(0xFF94A3B8),
-    border: Color(0x1A0F172A),
-    borderStrong: Color(0x330F172A),
-    overlay: Color(0x0A0F172A),
-    primaryTint: Color(0x1F2563EB),
+    textPrimary: Color(0xFF09090B),
+    textSecondary: Color(0xFF3F3F46),
+    textMuted: Color(0xFF71717A),
+    textDisabled: Color(0xFFA1A1AA),
+    border: Color(0x1209090B),
+    borderStrong: Color(0x2409090B),
+    overlay: Color(0x0A09090B),
+    primaryTint: Color(0x1218181B),
   );
 
   @override
@@ -101,6 +106,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? surface,
     Color? surfaceInset,
     Color? primary,
+    Color? onPrimary,
     Color? secondary,
     Color? success,
     Color? error,
@@ -118,6 +124,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       surface: surface ?? this.surface,
       surfaceInset: surfaceInset ?? this.surfaceInset,
       primary: primary ?? this.primary,
+      onPrimary: onPrimary ?? this.onPrimary,
       secondary: secondary ?? this.secondary,
       success: success ?? this.success,
       error: error ?? this.error,
@@ -140,6 +147,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       surface: Color.lerp(surface, other.surface, t)!,
       surfaceInset: Color.lerp(surfaceInset, other.surfaceInset, t)!,
       primary: Color.lerp(primary, other.primary, t)!,
+      onPrimary: Color.lerp(onPrimary, other.onPrimary, t)!,
       secondary: Color.lerp(secondary, other.secondary, t)!,
       success: Color.lerp(success, other.success, t)!,
       error: Color.lerp(error, other.error, t)!,

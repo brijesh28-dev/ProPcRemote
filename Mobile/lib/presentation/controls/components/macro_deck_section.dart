@@ -71,7 +71,7 @@ class MacroDeckSection extends StatelessWidget {
                     style: TextStyle(color: p.textPrimary, fontSize: 12, fontWeight: FontWeight.w500),
                   ),
                   backgroundColor: p.surface,
-                  side: BorderSide(color: p.border),
+                  side: BorderSide.none,
                   deleteIcon: Icon(Icons.close, size: 14, color: p.textMuted),
                   onPressed: () => onRunMacro(macro),
                   onDeleted: () => onDeleteMacro(macro.id),

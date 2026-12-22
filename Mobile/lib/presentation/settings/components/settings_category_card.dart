@@ -21,25 +21,20 @@ class SettingsCategoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Material(
-      color: p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: p.border, width: 1),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
           child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: p.primaryTint,
-                  borderRadius: BorderRadius.circular(12),
+                  color: p.surfaceInset,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: p.primary, size: 22),
+                child: Icon(icon, color: p.textPrimary, size: 20),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -52,22 +47,22 @@ class SettingsCategoryCard extends StatelessWidget {
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
                         color: p.textPrimary,
-                        letterSpacing: 0.2,
+                        letterSpacing: 0.1,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       description,
                       style: TextStyle(fontSize: 12, color: p.textMuted),
                     ),
                     if (value != null && value!.isNotEmpty) ...[
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 4),
                       Text(
                         value!,
                         style: TextStyle(
                           fontSize: 12,
-                          color: p.primary,
-                          fontWeight: FontWeight.w600,
+                          color: p.textSecondary,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],

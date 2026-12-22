@@ -6,7 +6,9 @@ import 'package:remote_app/core/providers/app_providers.dart';
 import 'package:remote_app/core/security/biometric_auth_service.dart';
 import 'package:remote_app/core/security/credential_store.dart';
 import 'package:remote_app/core/services/network_service.dart';
+import 'package:remote_app/core/theme/app_colors.dart';
 import 'package:remote_app/core/theme/app_theme.dart';
+import 'package:remote_app/presentation/common/grouped_surface.dart';
 import 'package:remote_app/presentation/common/offline_banner.dart';
 import 'package:remote_app/presentation/files/components/file_action_sheet.dart';
 import 'package:remote_app/presentation/files/components/files_header.dart';
@@ -327,6 +329,33 @@ void main() {
     );
     expect(find.text('Open on Phone'), findsOneWidget);
     expect(find.text('Open on PC'), findsNothing);
+  });
+
+  testWidgets('Monochrome palettes provide crisp primary/onPrimary contrast and GroupedSurface renders hairline dividers', (tester) async {
+    expect(AppPalette.dark.primary, isNot(equals(const Color(0xFF3B82F6))));
+    expect(AppPalette.light.primary, isNot(equals(const Color(0xFF2563EB))));
+    expect(AppPalette.dark.onPrimary, isNot(equals(AppPalette.dark.primary)));
+    expect(AppPalette.light.onPrimary, isNot(equals(AppPalette.light.primary)));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: const Scaffold(
+          body: GroupedSurface(
+            children: [
+              Text('Row One'),
+              Text('Row Two'),
+              Text('Row Three'),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Row One'), findsOneWidget);
+    expect(find.text('Row Two'), findsOneWidget);
+    expect(find.text('Row Three'), findsOneWidget);
+    expect(find.byType(Divider), findsNWidgets(2));
   });
 }
 

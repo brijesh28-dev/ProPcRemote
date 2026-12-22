@@ -28,7 +28,6 @@ class BreadcrumbBar extends StatelessWidget {
               decoration: BoxDecoration(
                 color: p.surface,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.border),
               ),
               child: Icon(
                 Icons.arrow_back_ios_new,

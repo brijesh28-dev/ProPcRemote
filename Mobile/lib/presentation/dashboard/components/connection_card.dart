@@ -137,11 +137,10 @@ class ConnectionCard extends ConsumerWidget {
       child: Container(
         decoration: BoxDecoration(
           color: p.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isConnected ? p.success.withValues(alpha: 0.4) : p.border,
-            width: 1,
-          ),
+          borderRadius: BorderRadius.circular(16),
+          border: isConnected
+              ? Border.all(color: p.success.withValues(alpha: 0.35), width: 1)
+              : null,
         ),
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -155,7 +154,6 @@ class ConnectionCard extends ConsumerWidget {
               decoration: BoxDecoration(
                 color: p.surfaceInset,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: p.border),
               ),
               child: Icon(
                 Icons.computer,
@@ -265,7 +263,7 @@ class ConnectionCard extends ConsumerWidget {
                     label: const Text('Pair QR', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                     style: FilledButton.styleFrom(
                       backgroundColor: p.primary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: p.onPrimary,
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       minimumSize: const Size(0, 36),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -296,7 +294,7 @@ class ConnectionCard extends ConsumerWidget {
                           ),
                           label: Text(pc.name, style: TextStyle(fontSize: 12, color: p.textPrimary)),
                           backgroundColor: p.surfaceInset,
-                          side: BorderSide(color: p.border),
+                          side: BorderSide.none,
                           onPressed: () => network.switchSavedPc(pc.pcIdPubB64),
                         ),
                       ),
@@ -307,7 +305,7 @@ class ConnectionCard extends ConsumerWidget {
                             avatar: Icon(Icons.power_settings_new, size: 16, color: p.primary),
                             label: Text('Wake ${pc.name}', style: TextStyle(fontSize: 12, color: p.primary)),
                             backgroundColor: p.surfaceInset,
-                            side: BorderSide(color: p.primary.withValues(alpha: 0.4)),
+                            side: BorderSide.none,
                             onPressed: () => network.wakeSavedPc(pc.pcIdPubB64),
                           ),
                         ),

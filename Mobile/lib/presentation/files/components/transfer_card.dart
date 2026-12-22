@@ -58,16 +58,8 @@ class TransferCard extends StatelessWidget {
         (transfer.peakSpeed.isNotEmpty && transfer.peakSpeed != '0 B/s');
 
     return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isTransferring
-              ? const Color(0xFFFF3B30).withValues(alpha: 0.4)
-              : (isAwaiting ? Colors.amberAccent.withValues(alpha: 0.45) : p.border),
-        ),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      color: isAwaiting ? p.primaryTint : Colors.transparent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -161,6 +153,7 @@ class TransferCard extends StatelessWidget {
                   onPressed: onAccept,
                   style: FilledButton.styleFrom(
                     backgroundColor: p.primary,
+                    foregroundColor: p.onPrimary,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     minimumSize: const Size(0, 32),
                   ),
@@ -240,9 +233,8 @@ class TransferCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   margin: const EdgeInsets.only(right: 6),
                   decoration: BoxDecoration(
-                    color: p.success.withValues(alpha: 0.14),
+                    color: p.success.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: p.success.withValues(alpha: 0.4)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -270,7 +262,6 @@ class TransferCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: p.surfaceInset,
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: p.border),
                   ),
                   child: Text(
                     'Max ${transfer.peakSpeed}',

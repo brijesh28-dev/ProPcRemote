@@ -380,6 +380,11 @@ class TransferQueueService {
     final localFile = File(localPath);
     try {
       final localShaHex = await phoneRepo.computeSha256Hex(localPath);
+      if (await waitWhilePausedOrCheckCancelled(transferId)) {
+        onProgress(speed: 'Cancelled', bytesPerSec: 0, terminalState: 'cancelled');
+        unawaited(sendQuery('FILE:ABORT:$destPath'));
+        return false;
+      }
       final raf = await localFile.open(mode: FileMode.read);
       var rafClosed = false;
       final meter = TransferSpeedMeter();

@@ -153,7 +153,6 @@ namespace ProPcRemote
             var navButtons = new[] { NavDashboard, NavTransfers, NavActivity, NavSettings };
             var labels = new[] { NavDashLbl, NavTransfersLbl, NavActivityLbl, NavSettingsLbl };
             var activeBg = ResolveBrush("IsoNavActiveBg", System.Windows.Media.Brushes.Transparent);
-            var activeBorder = ResolveBrush("IsoCardBorder", System.Windows.Media.Brushes.Transparent);
             var textPrimary = ResolveBrush("IsoTextPrimary", System.Windows.Media.Brushes.White);
             var textSecondary = ResolveBrush("IsoTextSecondary", System.Windows.Media.Brushes.Gray);
 
@@ -161,8 +160,8 @@ namespace ProPcRemote
             {
                 bool active = i == idx;
                 navButtons[i].Background = active ? activeBg : System.Windows.Media.Brushes.Transparent;
-                navButtons[i].BorderBrush = active ? activeBorder : System.Windows.Media.Brushes.Transparent;
-                navButtons[i].BorderThickness = active ? new Thickness(1) : new Thickness(0);
+                navButtons[i].BorderBrush = System.Windows.Media.Brushes.Transparent;
+                navButtons[i].BorderThickness = new Thickness(0);
                 labels[i].Foreground = active ? textPrimary : textSecondary;
             }
         }
@@ -447,7 +446,7 @@ namespace ProPcRemote
         {
             if (pct >= 85) return ResolveBrush("IsoDanger", System.Windows.Media.Brushes.Red);
             if (pct >= 65) return ResolveBrush("IsoAmber", System.Windows.Media.Brushes.Orange);
-            return ResolveBrush("IsoPrimary", System.Windows.Media.Brushes.DodgerBlue);
+            return ResolveBrush("IsoPrimary", System.Windows.Media.Brushes.WhiteSmoke);
         }
 
         private System.Windows.Media.Brush ResolveBrush(string key, System.Windows.Media.Brush fallback) =>

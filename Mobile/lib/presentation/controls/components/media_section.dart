@@ -115,7 +115,7 @@ class MediaSection extends StatelessWidget {
                   child: IconButton(
                     icon: Icon(
                       isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      color: Colors.white,
+                      color: p.onPrimary,
                       size: 30,
                     ),
                     onPressed: onPlayPause,

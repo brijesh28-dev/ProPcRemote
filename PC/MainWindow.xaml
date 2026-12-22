@@ -333,29 +333,31 @@
                                 </StackPanel>
 
                                 <!-- Paired Devices Allowlist -->
-                                <ItemsControl x:Name="PairedDevicesList" Margin="0,12,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{DynamicResource IsoInset}"
-                                                    BorderBrush="{DynamicResource IsoCardBorder}"
-                                                    BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,6">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding DeviceName}" Foreground="{DynamicResource IsoTextPrimary}" FontSize="12" FontWeight="SemiBold"/>
-                                                        <TextBlock Text="{Binding Subtitle}" Foreground="{DynamicResource IsoTextMuted}" FontFamily="Cascadia Code, Consolas" FontSize="10"/>
-                                                    </StackPanel>
-                                                    <Button Grid.Column="1" Style="{StaticResource IsoSecondaryButton}"
-                                                            Padding="10,4" Tag="{Binding DeviceId}"
-                                                            Click="RevokeSingleDevice_Click" Content="Revoke"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <Border Background="{DynamicResource IsoInset}"
+                                        CornerRadius="10" Margin="0,12,0,0" Padding="4,2">
+                                    <ItemsControl x:Name="PairedDevicesList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{DynamicResource IsoDivider}"
+                                                        BorderThickness="0,0,0,1" Padding="10,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DeviceName}" Foreground="{DynamicResource IsoTextPrimary}" FontSize="12" FontWeight="SemiBold"/>
+                                                            <TextBlock Text="{Binding Subtitle}" Foreground="{DynamicResource IsoTextMuted}" FontFamily="Cascadia Code, Consolas" FontSize="10"/>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Style="{StaticResource IsoSecondaryButton}"
+                                                                Padding="10,4" Tag="{Binding DeviceId}"
+                                                                Click="RevokeSingleDevice_Click" Content="Revoke"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Margin="20,0,0,0" VerticalAlignment="Top" HorizontalAlignment="Center">
@@ -572,7 +574,7 @@
                 </Grid>
 
                 <!-- Queue & History List -->
-                <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="12">
+                <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="6">
                     <Grid>
                         <TextBlock x:Name="TransferEmptyHint"
                                    Text="No active or recent transfers yet. Drop files above or start a transfer from your phone."
@@ -582,9 +584,9 @@
                             <ItemsControl x:Name="TransferList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource IsoInset}"
-                                                BorderBrush="{DynamicResource IsoCardBorder}"
-                                                BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,8">
+                                        <Border Background="Transparent"
+                                                BorderBrush="{DynamicResource IsoDivider}"
+                                                BorderThickness="0,0,0,1" Padding="14,12">
                                             <Grid>
                                                 <Grid.RowDefinitions>
                                                     <RowDefinition Height="Auto"/>
@@ -776,10 +778,9 @@
                     </WrapPanel>
                 </StackPanel>
 
-                <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="10">
+                <ContentControl Grid.Row="2" Style="{StaticResource IsoCard}" Padding="6">
                     <Border Background="{DynamicResource IsoInset}"
-                            BorderBrush="{DynamicResource IsoCardBorder}"
-                            BorderThickness="1" CornerRadius="8">
+                            CornerRadius="8">
                         <ListBox x:Name="LogList"
                                  Background="Transparent"
                                  Foreground="{DynamicResource IsoConsoleText}"

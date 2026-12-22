@@ -51,7 +51,6 @@ class _ControlsSearchBarState extends State<ControlsSearchBar> {
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: p.border, width: 1),
         ),
         child: Row(
           children: [

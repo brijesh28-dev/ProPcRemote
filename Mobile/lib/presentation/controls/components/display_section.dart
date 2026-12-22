@@ -34,7 +34,6 @@ class DisplaySection extends StatelessWidget {
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: p.border, width: 1),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -96,7 +95,6 @@ class DisplaySection extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: p.surfaceInset,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: p.border),
                     ),
                     child: Row(
                       children: [

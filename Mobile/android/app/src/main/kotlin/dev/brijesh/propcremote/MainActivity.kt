@@ -96,16 +96,13 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun captureShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-        if (!sharedText.isNullOrBlank()) {
-            pendingSharePayload = mapOf("type" to "text", "text" to sharedText)
-            return
-        }
-        val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val streamUri: Uri? = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }) ?: intent.clipData?.let { clip ->
+            if (clip.itemCount > 0) clip.getItemAt(0)?.uri else null
         }
         if (streamUri != null) {
             var displayName = "shared_file"
@@ -122,6 +119,11 @@ class MainActivity : FlutterFragmentActivity() {
                 "uri" to streamUri.toString(),
                 "fileName" to displayName,
             )
+            return
+        }
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        if (!sharedText.isNullOrBlank()) {
+            pendingSharePayload = mapOf("type" to "text", "text" to sharedText)
         }
     }
 
@@ -478,7 +480,7 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         ioExecutor.execute {
-            val len = try {
+            var len = try {
                 contentResolver.query(
                     Uri.parse(path),
                     arrayOf(OpenableColumns.SIZE),
@@ -495,6 +497,15 @@ class MainActivity : FlutterFragmentActivity() {
                 } ?: 0L
             } catch (_: Exception) {
                 0L
+            }
+            if (len <= 0L) {
+                len = try {
+                    contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { afd ->
+                        if (afd.length > 0L) afd.length else 0L
+                    } ?: 0L
+                } catch (_: Exception) {
+                    0L
+                }
             }
             runOnUiThread { result.success(len) }
         }

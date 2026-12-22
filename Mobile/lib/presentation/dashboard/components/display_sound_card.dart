@@ -47,8 +47,7 @@ class DisplaySoundCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: p.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.border, width: 1),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               children: [

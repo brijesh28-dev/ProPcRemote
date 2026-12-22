@@ -36,10 +36,7 @@ class StorageOverview extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Material(
               color: p.primaryTint,
-              shape: RoundedRectangleBorder(
-                side: BorderSide(color: p.primary.withValues(alpha: 0.35)),
-                borderRadius: BorderRadius.circular(14),
-              ),
+              borderRadius: BorderRadius.circular(14),
               child: InkWell(
                 borderRadius: BorderRadius.circular(14),
                 onTap: onSendFilesToInbox,
@@ -109,10 +106,7 @@ class StorageOverview extends StatelessWidget {
                 };
                 return Material(
                   color: p.surface,
-                  shape: RoundedRectangleBorder(
-                    side: BorderSide(color: p.border),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  borderRadius: BorderRadius.circular(10),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => onQuickFolderTap(folder),
@@ -163,7 +157,6 @@ class StorageOverview extends StatelessWidget {
               decoration: BoxDecoration(
                 color: p.surface,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.border),
               ),
               child: Text(
                 'Connect to PC to inspect mounted drives.',
@@ -183,10 +176,7 @@ class StorageOverview extends StatelessWidget {
                 final drive = drives[index];
                 return Material(
                   color: p.surface,
-                  shape: RoundedRectangleBorder(
-                    side: BorderSide(color: p.border, width: 1),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+                  borderRadius: BorderRadius.circular(16),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () => onDriveTap(drive.letter),
@@ -312,10 +302,7 @@ class StorageOverview extends StatelessWidget {
                 final file = recentFiles[index];
                 return Material(
                   color: p.surface,
-                  shape: RoundedRectangleBorder(
-                    side: BorderSide(color: p.border),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  borderRadius: BorderRadius.circular(10),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => onRecentTap(file),

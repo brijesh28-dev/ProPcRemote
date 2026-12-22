@@ -65,7 +65,7 @@ class QuickActionsSection extends ConsumerWidget {
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: (actionText == 'Power Off' || actionText == 'Restart') ? p.error : p.primary,
-                foregroundColor: Colors.white,
+                foregroundColor: (actionText == 'Power Off' || actionText == 'Restart') ? Colors.white : p.onPrimary,
               ),
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(actionText),

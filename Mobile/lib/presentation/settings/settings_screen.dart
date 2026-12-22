@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../common/offline_banner.dart';
 import '../qr/qr_scanner_screen.dart';
 import 'settings_viewmodel.dart';
+import '../common/grouped_surface.dart';
 import '../common/rating_dialog.dart';
 import 'components/settings_category_card.dart';
 import 'components/settings_section_title.dart';
@@ -73,7 +74,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: p.primary,
-              foregroundColor: Colors.white,
+              foregroundColor: p.onPrimary,
             ),
             onPressed: () {
               if (formKey.currentState!.validate()) {
@@ -241,8 +242,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
                         color: p.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: p.border),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
                         children: [
@@ -284,20 +284,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 for (final section in ['Connection', 'Preferences', 'Diagnostics'])
                   if (items.any((i) => i.section == section)) ...[
                     SettingsSectionTitle(title: section),
-                    for (final item in items.where((i) => i.section == section))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 5,
-                        ),
-                        child: SettingsCategoryCard(
-                          icon: item.icon,
-                          title: item.title,
-                          description: item.description,
-                          value: item.value,
-                          onTap: item.onTap,
-                        ),
-                      ),
+                    GroupedSurface(
+                      margin: const EdgeInsets.symmetric(horizontal: 16),
+                      dividerIndent: 68,
+                      children: [
+                        for (final item in items.where((i) => i.section == section))
+                          SettingsCategoryCard(
+                            icon: item.icon,
+                            title: item.title,
+                            description: item.description,
+                            value: item.value,
+                            onTap: item.onTap,
+                          ),
+                      ],
+                    ),
                   ],
                 const SizedBox(height: 32),
               ]),

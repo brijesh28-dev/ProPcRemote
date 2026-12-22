@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
+import '../common/large_upload_dialog.dart';
 import '../common/offline_banner.dart';
 import '../settings/settings_viewmodel.dart';
 import 'files_viewmodel.dart';
@@ -55,7 +56,7 @@ class FileBrowserScreen extends ConsumerWidget {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: p.primary,
-              foregroundColor: Colors.white,
+              foregroundColor: p.onPrimary,
             ),
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
             child: const Text('Create'),
@@ -90,39 +91,15 @@ class FileBrowserScreen extends ConsumerWidget {
 
     final settings = ref.read(settingsViewModelProvider);
     if (settings.confirmLargeFiles &&
-        totalBatchBytes > 10 * 1024 * 1024 &&
+        totalBatchBytes > largeUploadThresholdBytes &&
         context.mounted) {
-      final p = context.palette;
-      final mb = (totalBatchBytes / (1024 * 1024)).toStringAsFixed(1);
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: p.surface,
-          title: Text(
-            'Upload Large File(s)?',
-            style: TextStyle(color: p.textPrimary, fontSize: 16),
-          ),
-          content: Text(
-            '${filesToUpload.length} file(s) totaling $mb MB will upload with SHA-256 verification.',
-            style: TextStyle(color: p.textSecondary, fontSize: 13),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text('Cancel', style: TextStyle(color: p.textMuted)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: p.primary,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Upload'),
-            ),
-          ],
-        ),
+      final proceed = await showLargeUploadApprovalDialog(
+        context,
+        fileCount: filesToUpload.length,
+        totalBytes: totalBatchBytes,
+        fileName: filesToUpload.length == 1 ? filesToUpload.first.$2 : null,
       );
-      if (proceed != true) return;
+      if (!proceed) return;
     }
 
     if (context.mounted) {
@@ -170,7 +147,7 @@ class FileBrowserScreen extends ConsumerWidget {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: p.primary,
-              foregroundColor: Colors.white,
+              foregroundColor: p.onPrimary,
             ),
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
             child: const Text('Rename'),
@@ -415,31 +392,45 @@ class FileBrowserScreen extends ConsumerWidget {
                     ],
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  itemCount: files.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final file = files[index];
-                    final isSelected = state.selectedFileIds.contains(file.id);
-                    return FileListItem(
-                      file: file,
-                      isSelected: isSelected,
-                      isMultiSelect: state.isMultiSelect,
-                      onTap: () {
-                        if (state.isMultiSelect) {
-                          vm.toggleMultiSelect(file.id);
-                        } else if (file.type == FileType.folder) {
-                          vm.openFolder(file.name);
-                        } else {
-                          _showActionSheet(context, ref, vm, file, false);
-                        }
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: Material(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      itemCount: files.length,
+                      separatorBuilder: (_, _) => Divider(
+                        height: 1,
+                        thickness: 1,
+                        indent: 68,
+                        endIndent: 16,
+                        color: p.border,
+                      ),
+                      itemBuilder: (context, index) {
+                        final file = files[index];
+                        final isSelected = state.selectedFileIds.contains(file.id);
+                        return FileListItem(
+                          file: file,
+                          isSelected: isSelected,
+                          isMultiSelect: state.isMultiSelect,
+                          onTap: () {
+                            if (state.isMultiSelect) {
+                              vm.toggleMultiSelect(file.id);
+                            } else if (file.type == FileType.folder) {
+                              vm.openFolder(file.name);
+                            } else {
+                              _showActionSheet(context, ref, vm, file, false);
+                            }
+                          },
+                          onLongPress: () => vm.toggleMultiSelect(file.id),
+                          onMoreTap: () =>
+                              _showActionSheet(context, ref, vm, file, false),
+                        );
                       },
-                      onLongPress: () => vm.toggleMultiSelect(file.id),
-                      onMoreTap: () =>
-                          _showActionSheet(context, ref, vm, file, false),
-                    );
-                  },
+                    ),
+                  ),
                 ),
         ),
       ],
@@ -465,8 +456,7 @@ class FileBrowserScreen extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
@@ -559,21 +549,35 @@ class FileBrowserScreen extends ConsumerWidget {
       children: [
         locationBanner,
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            itemCount: files.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final file = files[index];
-              return FileListItem(
-                file: file,
-                isSelected: false,
-                isMultiSelect: false,
-                onTap: () => _showActionSheet(context, ref, vm, file, true),
-                onLongPress: () => _showActionSheet(context, ref, vm, file, true),
-                onMoreTap: () => _showActionSheet(context, ref, vm, file, true),
-              );
-            },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Material(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: files.length,
+                separatorBuilder: (_, _) => Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 68,
+                  endIndent: 16,
+                  color: p.border,
+                ),
+                itemBuilder: (context, index) {
+                  final file = files[index];
+                  return FileListItem(
+                    file: file,
+                    isSelected: false,
+                    isMultiSelect: false,
+                    onTap: () => _showActionSheet(context, ref, vm, file, true),
+                    onLongPress: () => _showActionSheet(context, ref, vm, file, true),
+                    onMoreTap: () => _showActionSheet(context, ref, vm, file, true),
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ],
@@ -605,16 +609,11 @@ class FileBrowserScreen extends ConsumerWidget {
     return Column(
       children: [
         Container(
-          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 10),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: p.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: state.hasActiveTransfers
-                  ? const Color(0xFFFF3B30).withValues(alpha: 0.45)
-                  : p.border,
-            ),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
             children: [
@@ -681,33 +680,47 @@ class FileBrowserScreen extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-            itemCount: state.transfers.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final transfer = state.transfers[index];
-              return TransferCard(
-                transfer: transfer,
-                onPauseResume: () {
-                  if (transfer.state == TransferState.paused) {
-                    vm.resumeTransfer(transfer.id);
-                  } else {
-                    vm.pauseTransfer(transfer.id);
-                  }
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Material(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: state.transfers.length,
+                separatorBuilder: (_, _) => Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 58,
+                  endIndent: 16,
+                  color: p.border,
+                ),
+                itemBuilder: (context, index) {
+                  final transfer = state.transfers[index];
+                  return TransferCard(
+                    transfer: transfer,
+                    onPauseResume: () {
+                      if (transfer.state == TransferState.paused) {
+                        vm.resumeTransfer(transfer.id);
+                      } else {
+                        vm.pauseTransfer(transfer.id);
+                      }
+                    },
+                    onCancel: () => vm.cancelTransfer(transfer.id),
+                    onAccept: transfer.state == TransferState.awaitingApproval
+                        ? () => vm.acceptIncomingOffer(transfer.id)
+                        : null,
+                    onDecline: transfer.state == TransferState.awaitingApproval
+                        ? () => vm.declineIncomingOffer(transfer.id)
+                        : null,
+                    onRetry: transfer.sourcePath != null
+                        ? () => vm.retryTransfer(transfer.id)
+                        : null,
+                  );
                 },
-                onCancel: () => vm.cancelTransfer(transfer.id),
-                onAccept: transfer.state == TransferState.awaitingApproval
-                    ? () => vm.acceptIncomingOffer(transfer.id)
-                    : null,
-                onDecline: transfer.state == TransferState.awaitingApproval
-                    ? () => vm.declineIncomingOffer(transfer.id)
-                    : null,
-                onRetry: transfer.sourcePath != null
-                    ? () => vm.retryTransfer(transfer.id)
-                    : null,
-              );
-            },
+              ),
+            ),
           ),
         ),
       ],
@@ -743,13 +756,14 @@ class FileBrowserScreen extends ConsumerWidget {
                         label,
                         style: TextStyle(
                           fontSize: 11,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                           color: selected ? p.primary : p.textSecondary,
                         ),
                       ),
                       selected: selected,
                       selectedColor: p.primaryTint,
                       backgroundColor: p.surface,
-                      side: BorderSide(color: selected ? p.primary : p.border),
+                      side: BorderSide.none,
                       visualDensity: VisualDensity.compact,
                       onSelected: (_) => vm.setFilterKind(kind),
                     ),
@@ -909,8 +923,31 @@ class FileBrowserScreen extends ConsumerWidget {
               },
         onUploadToPc: isPhoneFile
             ? () {
-                vm.uploadLocalFileToPc(file.path, file.name);
-                vm.setTab(FilesTab.transfers);
+                unawaited(
+                  vm.uploadLocalFileToPc(
+                    file.path,
+                    file.name,
+                    confirmLargeUpload: (bytes) async {
+                      if (!context.mounted ||
+                          !ref.read(settingsViewModelProvider).confirmLargeFiles) {
+                        return true;
+                      }
+                      final approved = await showLargeUploadApprovalDialog(
+                        context,
+                        fileCount: 1,
+                        totalBytes: bytes,
+                        fileName: file.name,
+                      );
+                      if (approved) {
+                        vm.setTab(FilesTab.transfers);
+                      }
+                      return approved;
+                    },
+                  ),
+                );
+                if (file.sizeBytes <= largeUploadThresholdBytes) {
+                  vm.setTab(FilesTab.transfers);
+                }
               }
             : null,
         onFavorite: () => vm.toggleFavorite(file.id),

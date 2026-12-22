@@ -8,6 +8,7 @@ import '../../core/services/network_service.dart';
 import '../../data/repositories/pc_file_repository.dart';
 import '../../data/repositories/phone_file_repository.dart';
 import '../../data/repositories/transfer_queue_service.dart';
+import '../common/large_upload_dialog.dart';
 import '../settings/settings_viewmodel.dart';
 
 export '../../data/repositories/phone_file_repository.dart' show computeFileSha256Hex;
@@ -164,6 +165,8 @@ class FileTransferItem {
   }
 
   FileTransferItem copyWith({
+    String? totalSize,
+    int? totalBytes,
     double? progress,
     String? speed,
     double? bytesPerSec,
@@ -182,8 +185,8 @@ class FileTransferItem {
       id: id,
       fileName: fileName,
       isUpload: isUpload,
-      totalSize: totalSize,
-      totalBytes: totalBytes,
+      totalSize: totalSize ?? this.totalSize,
+      totalBytes: totalBytes ?? this.totalBytes,
       progress: progress ?? this.progress,
       speed: speed ?? this.speed,
       bytesPerSec: bytesPerSec ?? this.bytesPerSec,
@@ -1125,6 +1128,7 @@ class FilesViewModel extends Notifier<FilesState> {
     Object localFileOrPath,
     String fileName, {
     String? transferIdOverride,
+    Future<bool> Function(int totalBytes)? confirmLargeUpload,
   }) async {
     final localPath = PhoneFileRepository.resolvePath(localFileOrPath);
     var targetDir = currentPcDirectoryPath ?? state.pcInboxPath;
@@ -1138,7 +1142,12 @@ class FilesViewModel extends Notifier<FilesState> {
     if (targetDir == null || targetDir.isEmpty) return false;
 
     final destPath = targetDir.endsWith('\\') ? '$targetDir$fileName' : '$targetDir\\$fileName';
-    final total = await _phoneRepo.fileLength(localPath);
+    var total = await _phoneRepo.fileLength(localPath);
+    if (total > largeUploadThresholdBytes && confirmLargeUpload != null) {
+      final approved = await confirmLargeUpload(total);
+      if (!approved) return false;
+    }
+
     final id = transferIdOverride ??
         'ul_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
 
@@ -1146,6 +1155,8 @@ class FilesViewModel extends Notifier<FilesState> {
     if (existingIdx >= 0) {
       _updateTransfer(
         id,
+        totalBytes: total,
+        totalSize: formatBytes(total),
         progress: 0.0,
         speed: 'Hashing & Starting…',
         bytesPerSec: 0,
@@ -1170,8 +1181,44 @@ class FilesViewModel extends Notifier<FilesState> {
     }
 
     final net = ref.read(networkServiceProvider.notifier);
-    final materialized = await _phoneRepo.materializeReadablePath(localPath);
+    final ({String path, Future<void> Function() cleanup}) materialized;
     try {
+      materialized = await _phoneRepo.materializeReadablePath(localPath);
+    } catch (e) {
+      _updateTransfer(
+        id,
+        bytesPerSec: 0,
+        errorMessage: 'Unable to read file: $e',
+        state: TransferState.failed,
+      );
+      return false;
+    }
+
+    try {
+      if (total <= 0) {
+        final actualLen = await _phoneRepo.fileLength(materialized.path);
+        if (actualLen > 0) {
+          total = actualLen;
+          _updateTransfer(
+            id,
+            totalBytes: total,
+            totalSize: formatBytes(total),
+          );
+          if (total > largeUploadThresholdBytes && confirmLargeUpload != null) {
+            final approved = await confirmLargeUpload(total);
+            if (!approved) {
+              _updateTransfer(
+                id,
+                bytesPerSec: 0,
+                speed: 'Cancelled',
+                state: TransferState.cancelled,
+              );
+              return false;
+            }
+          }
+        }
+      }
+
       final ok = await _transferEngine.runUpload(
         transferId: id,
         localPath: materialized.path,
@@ -1230,6 +1277,8 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void _updateTransfer(
     String id, {
+    String? totalSize,
+    int? totalBytes,
     double? progress,
     String? speed,
     double? bytesPerSec,
@@ -1247,6 +1296,8 @@ class FilesViewModel extends Notifier<FilesState> {
     final updated = this.state.transfers
         .map((t) => t.id == id
             ? t.copyWith(
+                totalSize: totalSize,
+                totalBytes: totalBytes,
                 progress: progress,
                 speed: speed,
                 bytesPerSec: bytesPerSec,

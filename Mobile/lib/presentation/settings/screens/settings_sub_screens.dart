@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/grouped_surface.dart';
 import '../../dashboard/components/connection_card.dart';
 import '../settings_viewmodel.dart';
 import '../components/settings_row.dart';
@@ -39,7 +40,6 @@ class ConnectedPcsScreen extends ConsumerWidget {
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: p.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,57 +93,63 @@ class ConnectedPcsScreen extends ConsumerWidget {
             ),
           ),
           const SettingsSectionTitle(title: 'Actions'),
-          SettingsRow.navigation(
-            icon: Icons.badge_outlined,
-            title: 'Phone Device Name',
-            description: 'Shown on your PC when paired or connected',
-            value: ref.watch(settingsViewModelProvider.select((s) => s.deviceName)),
-            onTap: () async {
-              final ctrl = TextEditingController(
-                text: ref.read(settingsViewModelProvider).deviceName,
-              );
-              final saved = await showDialog<String>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: p.surface,
-                  title: Text('Phone Device Name', style: TextStyle(color: p.textPrimary)),
-                  content: TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    style: TextStyle(color: p.textPrimary),
-                    decoration: const InputDecoration(hintText: 'e.g. Pixel 9 Pro'),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Cancel'),
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.navigation(
+                icon: Icons.badge_outlined,
+                title: 'Phone Device Name',
+                description: 'Shown on your PC when paired or connected',
+                value: ref.watch(settingsViewModelProvider.select((s) => s.deviceName)),
+                onTap: () async {
+                  final ctrl = TextEditingController(
+                    text: ref.read(settingsViewModelProvider).deviceName,
+                  );
+                  final saved = await showDialog<String>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: p.surface,
+                      title: Text('Phone Device Name', style: TextStyle(color: p.textPrimary)),
+                      content: TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        style: TextStyle(color: p.textPrimary),
+                        decoration: const InputDecoration(hintText: 'e.g. Pixel 9 Pro'),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                          child: const Text('Save'),
+                        ),
+                      ],
                     ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                      child: const Text('Save'),
-                    ),
-                  ],
-                ),
-              );
-              ctrl.dispose();
-              if (saved != null && saved.isNotEmpty) {
-                ref.read(settingsViewModelProvider.notifier).setDeviceName(saved);
-              }
-            },
-          ),
-          SettingsRow(
-            icon: Icons.lan_outlined,
-            title: 'Connect by IP Address',
-            description: 'Enter PC IPv4, TCP port, and optional 6-digit PIN',
-            onTap: () => showManualIpConnectDialog(context, ref),
-          ),
-          SettingsRow(
-            icon: Icons.radar_rounded,
-            title: 'Scan Local Network (UDP)',
-            description: net.isDiscovering
-                ? 'Searching LAN on UDP 45555...'
-                : 'Broadcast discovery packet to find paired PC',
-            onTap: vm.startDiscovery,
+                  );
+                  ctrl.dispose();
+                  if (saved != null && saved.isNotEmpty) {
+                    ref.read(settingsViewModelProvider.notifier).setDeviceName(saved);
+                  }
+                },
+              ),
+              SettingsRow(
+                icon: Icons.lan_outlined,
+                title: 'Connect by IP Address',
+                description: 'Enter PC IPv4, TCP port, and optional 6-digit PIN',
+                onTap: () => showManualIpConnectDialog(context, ref),
+              ),
+              SettingsRow(
+                icon: Icons.radar_rounded,
+                title: 'Scan Local Network (UDP)',
+                description: net.isDiscovering
+                    ? 'Searching LAN on UDP 45555...'
+                    : 'Broadcast discovery packet to find paired PC',
+                onTap: vm.startDiscovery,
+              ),
+            ],
           ),
           if (net.trustedPcPubB64 != null || net.hasPairToken)
             Padding(
@@ -228,58 +234,71 @@ class SecuritySettingsScreen extends ConsumerWidget {
         ),
       ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           const SettingsSectionTitle(title: 'Connection Verification'),
-          SettingsRow(
-            icon: Icons.verified_user_outlined,
-            iconColor: p.success,
-            title: 'Protocol v2 Auth Enforced',
-            description: 'X25519 key exchange + AES-256-GCM transport is always required',
-            trailing: Text(
-              'Active',
-              style: TextStyle(
-                color: p.success,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow(
+                icon: Icons.verified_user_outlined,
+                iconColor: p.success,
+                title: 'Protocol v2 Auth Enforced',
+                description: 'X25519 key exchange + AES-256-GCM transport is always required',
+                trailing: Text(
+                  'Active',
+                  style: TextStyle(
+                    color: p.success,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
-          ),
-          SettingsRow.toggle(
-            icon: Icons.warning_amber_rounded,
-            title: 'Confirm Dangerous Actions',
-            description:
-                'Prompt before Shutdown, Restart, Sleep, Kill, or File Delete',
-            value: state.confirmDangerousActions,
-            onChanged: vm.toggleConfirmDangerous,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.fingerprint_rounded,
-            title: 'Biometric Lock',
-            description: 'Protect app unlock and destructive PC commands',
-            value: state.biometricEnabled,
-            onChanged: (v) => _toggleBiometric(context, ref, v),
-          ),
-          SettingsRow.toggle(
-            icon: Icons.notifications_active_outlined,
-            title: 'Connection Alerts',
-            description: 'Notify when PC connects or disconnects unexpectedly',
-            value: state.connectionAlerts,
-            onChanged: vm.toggleConnectionAlerts,
+              SettingsRow.toggle(
+                icon: Icons.warning_amber_rounded,
+                title: 'Confirm Dangerous Actions',
+                description:
+                    'Prompt before Shutdown, Restart, Sleep, Kill, or File Delete',
+                value: state.confirmDangerousActions,
+                onChanged: vm.toggleConfirmDangerous,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.fingerprint_rounded,
+                title: 'Biometric Lock',
+                description: 'Protect app unlock and destructive PC commands',
+                value: state.biometricEnabled,
+                onChanged: (v) => _toggleBiometric(context, ref, v),
+              ),
+              SettingsRow.toggle(
+                icon: Icons.notifications_active_outlined,
+                title: 'Connection Alerts',
+                description: 'Notify when PC connects or disconnects unexpectedly',
+                value: state.connectionAlerts,
+                onChanged: vm.toggleConnectionAlerts,
+              ),
+            ],
           ),
           const SettingsSectionTitle(title: 'Network Policy'),
-          SettingsRow.toggle(
-            icon: Icons.flash_on_rounded,
-            title: 'Auto-Connect on Launch',
-            description: 'Reconnect automatically to the last paired PC',
-            value: state.autoConnect,
-            onChanged: vm.toggleAutoConnect,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.autorenew_rounded,
-            title: 'Auto-Reconnect on Drop',
-            description: 'Retry TCP connection with backoff if Wi-Fi drops',
-            value: state.autoReconnect,
-            onChanged: vm.toggleAutoReconnect,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.toggle(
+                icon: Icons.flash_on_rounded,
+                title: 'Auto-Connect on Launch',
+                description: 'Reconnect automatically to the last paired PC',
+                value: state.autoConnect,
+                onChanged: vm.toggleAutoConnect,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.autorenew_rounded,
+                title: 'Auto-Reconnect on Drop',
+                description: 'Retry TCP connection with backoff if Wi-Fi drops',
+                value: state.autoReconnect,
+                onChanged: vm.toggleAutoReconnect,
+              ),
+            ],
           ),
         ],
       ),
@@ -307,38 +326,45 @@ class TouchpadSettingsScreen extends ConsumerWidget {
         ),
       ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           const SettingsSectionTitle(title: 'Pointer & Scrolling'),
-          SettingsRow.slider(
-            icon: Icons.speed_rounded,
-            title:
-                'Pointer Speed (${(1.0 + state.pointerSpeed * 3.0).toStringAsFixed(1)}x)',
-            value: state.pointerSpeed,
-            min: 0.0,
-            max: 1.0,
-            divisions: 10,
-            onChanged: vm.setPointerSpeed,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.swap_vert_rounded,
-            title: 'Natural Scrolling',
-            description: 'Invert vertical two-finger scroll direction',
-            value: state.naturalScrolling,
-            onChanged: vm.toggleNaturalScrolling,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.vibration_rounded,
-            title: 'Haptic Feedback',
-            description: 'Subtle vibration on clicks, keys, and mode switches',
-            value: state.hapticFeedback,
-            onChanged: vm.toggleHaptics,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.feedback_outlined,
-            title: 'Command Feedback Toast',
-            description: 'Show brief confirmation after sending PC commands',
-            value: state.commandFeedback,
-            onChanged: vm.toggleCommandFeedback,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.slider(
+                icon: Icons.speed_rounded,
+                title:
+                    'Pointer Speed (${(1.0 + state.pointerSpeed * 3.0).toStringAsFixed(1)}x)',
+                value: state.pointerSpeed,
+                min: 0.0,
+                max: 1.0,
+                divisions: 10,
+                onChanged: vm.setPointerSpeed,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.swap_vert_rounded,
+                title: 'Natural Scrolling',
+                description: 'Invert vertical two-finger scroll direction',
+                value: state.naturalScrolling,
+                onChanged: vm.toggleNaturalScrolling,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.vibration_rounded,
+                title: 'Haptic Feedback',
+                description: 'Subtle vibration on clicks, keys, and mode switches',
+                value: state.hapticFeedback,
+                onChanged: vm.toggleHaptics,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.feedback_outlined,
+                title: 'Command Feedback Toast',
+                description: 'Show brief confirmation after sending PC commands',
+                value: state.commandFeedback,
+                onChanged: vm.toggleCommandFeedback,
+              ),
+            ],
           ),
         ],
       ),
@@ -366,29 +392,36 @@ class FileTransferSettingsScreen extends ConsumerWidget {
         ),
       ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           const SettingsSectionTitle(title: 'Safety & Reliability'),
-          SettingsRow.toggle(
-            icon: Icons.download_for_offline_outlined,
-            title: 'Auto-Receive PC Files',
-            description:
-                'Download pushed files automatically when dropped on PC (off = ask first)',
-            value: state.autoReceivePcFiles,
-            onChanged: vm.toggleAutoReceivePcFiles,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.upload_file_rounded,
-            title: 'Confirm Large Uploads',
-            description: 'Ask before uploading files larger than 10 MB',
-            value: state.confirmLargeFiles,
-            onChanged: vm.toggleConfirmLargeFiles,
-          ),
-          SettingsRow.toggle(
-            icon: Icons.sync_rounded,
-            title: 'Auto-Resume Interrupted Transfers',
-            description: 'Keep transfer progress and resume when reconnected',
-            value: state.autoResumeTransfers,
-            onChanged: vm.toggleAutoResumeTransfers,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.toggle(
+                icon: Icons.download_for_offline_outlined,
+                title: 'Auto-Receive PC Files',
+                description:
+                    'Download pushed files automatically when dropped on PC (off = ask first)',
+                value: state.autoReceivePcFiles,
+                onChanged: vm.toggleAutoReceivePcFiles,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.upload_file_rounded,
+                title: 'Confirm Large Uploads',
+                description: 'Ask before uploading files larger than 10 MB',
+                value: state.confirmLargeFiles,
+                onChanged: vm.toggleConfirmLargeFiles,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.sync_rounded,
+                title: 'Auto-Resume Interrupted Transfers',
+                description: 'Keep transfer progress and resume when reconnected',
+                value: state.autoResumeTransfers,
+                onChanged: vm.toggleAutoResumeTransfers,
+              ),
+            ],
           ),
         ],
       ),
@@ -443,12 +476,18 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             ),
           ),
           const SettingsSectionTitle(title: 'Motion & Accessibility'),
-          SettingsRow.toggle(
-            icon: Icons.motion_photos_off_outlined,
-            title: 'Reduce Motion',
-            description: 'Minimize transitions and animations throughout the app',
-            value: state.reduceMotion,
-            onChanged: vm.toggleReduceMotion,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.toggle(
+                icon: Icons.motion_photos_off_outlined,
+                title: 'Reduce Motion',
+                description: 'Minimize transitions and animations throughout the app',
+                value: state.reduceMotion,
+                onChanged: vm.toggleReduceMotion,
+              ),
+            ],
           ),
         ],
       ),
@@ -476,25 +515,32 @@ class AdvancedSettingsScreen extends ConsumerWidget {
         ),
       ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
           const SettingsSectionTitle(title: 'Telemetry & Protocol'),
-          SettingsRow.navigation(
-            icon: Icons.monitor_heart_outlined,
-            title: 'Connection Diagnostics & Keys',
-            description: 'Inspect X25519 fingerprints, packet counters, and logs',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
-              );
-            },
-          ),
-          SettingsRow.toggle(
-            icon: Icons.bug_report_outlined,
-            title: 'Verbose Developer Mode',
-            description: 'Include additional protocol tracing in diagnostics log',
-            value: state.developerMode,
-            onChanged: vm.toggleDeveloperMode,
+          GroupedSurface(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            dividerIndent: 64,
+            children: [
+              SettingsRow.navigation(
+                icon: Icons.monitor_heart_outlined,
+                title: 'Connection Diagnostics & Keys',
+                description: 'Inspect X25519 fingerprints, packet counters, and logs',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
+                  );
+                },
+              ),
+              SettingsRow.toggle(
+                icon: Icons.bug_report_outlined,
+                title: 'Verbose Developer Mode',
+                description: 'Include additional protocol tracing in diagnostics log',
+                value: state.developerMode,
+                onChanged: vm.toggleDeveloperMode,
+              ),
+            ],
           ),
           const SettingsSectionTitle(title: 'Danger Zone'),
           Padding(

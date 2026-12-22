@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/grouped_surface.dart';
 import '../controls_viewmodel.dart';
 import '../components/hub_components.dart';
 import '../components/system_section.dart';
@@ -124,16 +125,13 @@ class CategoryDetailScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                itemCount: categoryCommands.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final cmd = categoryCommands[index];
-                  return _buildCommandRow(context, ref, cmd, vm);
-                },
+              GroupedSurface(
+                margin: const EdgeInsets.symmetric(horizontal: 16.0),
+                dividerIndent: 58,
+                children: [
+                  for (final cmd in categoryCommands)
+                    _buildCommandRow(context, ref, cmd, vm),
+                ],
               ),
             ],
           ],
@@ -150,15 +148,10 @@ class CategoryDetailScreen extends ConsumerWidget {
   ) {
     final p = context.palette;
     return Material(
-      color: p.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: p.border),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
         onTap: () => confirmAndExecuteCommand(context, ref, cmd),
-        child: Container(
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [

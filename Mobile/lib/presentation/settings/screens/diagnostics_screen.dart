@@ -55,7 +55,6 @@ class DiagnosticsScreen extends ConsumerWidget {
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: p.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,7 +62,7 @@ class DiagnosticsScreen extends ConsumerWidget {
                 Text(
                   'PROTOCOL v2 IDENTITY & TRAFFIC',
                   style: TextStyle(
-                    color: p.primary,
+                    color: p.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 1.0,
@@ -100,7 +99,6 @@ class DiagnosticsScreen extends ConsumerWidget {
             decoration: BoxDecoration(
               color: p.surfaceInset,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: p.border),
             ),
             child: net.diagnosticsLog.isEmpty
                 ? Text(

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../common/grouped_surface.dart';
 import '../../common/screenshot_dialog.dart';
 import '../../settings/settings_viewmodel.dart';
 import '../controls_viewmodel.dart';
@@ -135,10 +136,7 @@ class FavoritesStrip extends StatelessWidget {
               final accent = cmd.isDangerous ? p.error : p.primary;
               return Material(
                 color: p.surface,
-                shape: RoundedRectangleBorder(
-                  side: BorderSide(color: p.border, width: 1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                borderRadius: BorderRadius.circular(12),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: () => onExecute(cmd),
@@ -200,10 +198,7 @@ class CategoriesGrid extends StatelessWidget {
           final cat = categories[index];
           return Material(
             color: p.surface,
-            shape: RoundedRectangleBorder(
-              side: BorderSide(color: p.border, width: 1),
-              borderRadius: BorderRadius.circular(16),
-            ),
+            borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => onCategoryTap(cat),
@@ -284,48 +279,40 @@ class RecentActivityList extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          itemCount: recent.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final item = recent[index];
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.border, width: 1),
-              ),
-              child: Row(
-                children: [
-                  Icon(item.icon, color: p.textSecondary, size: 18),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      item.commandName,
-                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+        GroupedSurface(
+          margin: const EdgeInsets.symmetric(horizontal: 16.0),
+          dividerIndent: 44,
+          children: [
+            for (final item in recent)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(item.icon, color: p.textSecondary, size: 18),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        item.commandName,
+                        style: TextStyle(color: p.textPrimary, fontSize: 13),
+                      ),
                     ),
-                  ),
-                  Text(
-                    item.time,
-                    style: TextStyle(color: p.textMuted, fontSize: 11),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: item.success ? p.success : p.error,
+                    Text(
+                      item.time,
+                      style: TextStyle(color: p.textMuted, fontSize: 11),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: item.success ? p.success : p.error,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            );
-          },
+          ],
         ),
       ],
     );

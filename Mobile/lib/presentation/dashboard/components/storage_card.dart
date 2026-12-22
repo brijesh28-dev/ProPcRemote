@@ -34,8 +34,7 @@ class StorageCard extends ConsumerWidget {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: p.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.border, width: 1),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               children: [

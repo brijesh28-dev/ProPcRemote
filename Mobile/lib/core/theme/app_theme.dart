@@ -18,8 +18,8 @@ class AppTheme {
         secondary: p.secondary,
         surface: p.surface,
         error: p.error,
-        onPrimary: Colors.white,
-        onSecondary: Colors.white,
+        onPrimary: p.onPrimary,
+        onSecondary: p.onPrimary,
         onSurface: p.textPrimary,
       ),
       appBarTheme: AppBarTheme(
@@ -38,14 +38,23 @@ class AppTheme {
         color: p.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: p.border, width: 1),
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide.none,
         ),
       ),
       dividerTheme: DividerThemeData(
         color: p.border,
         thickness: 1,
         space: 1,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          return states.contains(WidgetState.selected) ? p.onPrimary : p.textMuted;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          return states.contains(WidgetState.selected) ? p.primary : p.surfaceInset;
+        }),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: p.surface,
@@ -68,8 +77,15 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: p.primary,
-          foregroundColor: Colors.white,
+          foregroundColor: p.onPrimary,
           minimumSize: const Size(48, 44),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: p.primary,
+          foregroundColor: p.onPrimary,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),

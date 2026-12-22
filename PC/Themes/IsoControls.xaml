@@ -313,7 +313,7 @@
                             <Setter TargetName="TrackLip" Property="Background" Value="{DynamicResource IsoPrimaryLip}"/>
                             <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
                             <Setter TargetName="Thumb" Property="Margin" Value="0,0,4,2"/>
-                            <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                            <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource IsoBtnPrimaryText}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
