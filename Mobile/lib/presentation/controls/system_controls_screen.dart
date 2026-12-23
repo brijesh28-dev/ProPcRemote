@@ -66,14 +66,7 @@ class SystemControlsScreen extends ConsumerWidget {
                         const SizedBox(height: 20),
                       MacroDeckSection(
                         macros: state.customMacros,
-                        onRunMacro: (macro) async {
-                          final err = await vm.runCustomMacro(macro);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(err ?? 'Macro "${macro.label}" executed')),
-                            );
-                          }
-                        },
+                        onRunMacro: (macro) => confirmAndRunMacro(context, ref, macro),
                         onDeleteMacro: vm.deleteCustomMacro,
                         onAddMacro: () async {
                           final created = await showCreateMacroDialog(context);

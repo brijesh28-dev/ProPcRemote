@@ -106,6 +106,7 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
     final vm = ref.read(controlsViewModelProvider.notifier);
     final list = widget.showAllProcesses ? state.runningProcesses : state.runningApps;
     final isLoading = widget.showAllProcesses ? state.isLoadingProcesses : state.isLoadingApps;
+    final errorMsg = widget.showAllProcesses ? state.processesError : state.appsError;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -180,6 +181,36 @@ class _ApplicationsSectionState extends ConsumerState<ApplicationsSection> {
               ),
             ],
           ),
+          if (errorMsg != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: p.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline_rounded, color: p.error, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      errorMsg,
+                      style: TextStyle(color: p.error, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: isLoading
+                        ? null
+                        : (widget.showAllProcesses
+                            ? vm.refreshRunningProcesses
+                            : vm.refreshRunningApps),
+                    child: const Text('Retry', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
           if (list.isEmpty)
             Container(
               width: double.infinity,

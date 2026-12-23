@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using ProPcRemote.Backend;
 
@@ -15,12 +15,125 @@ namespace ProPcRemote
     /// </summary>
     public class CommandDispatcher : IDisposable
     {
+        /// <summary>
+        /// Ordered per-client input queue that coalesces consecutive unacknowledged
+        /// MOUSE:MOVE deltas and drops only excess movement/scroll events when full so
+        /// discrete key presses, clicks, and button releases are preserved under heavy load.
+        /// </summary>
+        internal sealed class ClientInputQueue
+        {
+            private readonly object _lock = new();
+            private readonly List<(string? ReqId, string Line)> _items = new();
+            private readonly SemaphoreSlim _signal = new(0);
+            private readonly int _capacity;
+            private bool _completed;
+
+            public ClientInputQueue(int capacity = 256) => _capacity = Math.Max(8, capacity);
+
+            public bool TryEnqueue(string? reqId, string line)
+            {
+                lock (_lock)
+                {
+                    if (_completed) return false;
+
+                    // Coalesce consecutive unacknowledged MOUSE:MOVE deltas.
+                    if (reqId == null && TryParseMoveDelta(line, out int dx, out int dy) &&
+                        _items.Count > 0 && _items[^1].ReqId == null &&
+                        TryParseMoveDelta(_items[^1].Line, out int prevDx, out int prevDy))
+                    {
+                        int mx = Math.Clamp(prevDx + dx, -2000, 2000);
+                        int my = Math.Clamp(prevDy + dy, -2000, 2000);
+                        _items[^1] = (null, $"MOUSE:MOVE:{mx}:{my}");
+                        return true;
+                    }
+
+                    if (_items.Count >= _capacity)
+                    {
+                        int dropIdx = -1;
+                        for (int i = 0; i < _items.Count; i++)
+                        {
+                            if (IsDroppableMotion(_items[i].ReqId, _items[i].Line))
+                            {
+                                dropIdx = i;
+                                break;
+                            }
+                        }
+                        if (dropIdx >= 0)
+                        {
+                            _items.RemoveAt(dropIdx);
+                            _items.Add((reqId, line));
+                            return true;
+                        }
+                        // Never drop discrete key/button events silently; only drop incoming motion.
+                        if (IsDroppableMotion(reqId, line))
+                            return false;
+                    }
+
+                    _items.Add((reqId, line));
+                    _signal.Release();
+                    return true;
+                }
+            }
+
+            public async Task<bool> WaitToReadAsync(CancellationToken token)
+            {
+                while (true)
+                {
+                    lock (_lock)
+                    {
+                        if (_items.Count > 0) return true;
+                        if (_completed) return false;
+                    }
+                    await _signal.WaitAsync(token).ConfigureAwait(false);
+                }
+            }
+
+            public bool TryDequeue(out (string? ReqId, string Line) item)
+            {
+                lock (_lock)
+                {
+                    if (_items.Count == 0)
+                    {
+                        item = default;
+                        return false;
+                    }
+                    item = _items[0];
+                    _items.RemoveAt(0);
+                    return true;
+                }
+            }
+
+            public void Complete()
+            {
+                lock (_lock)
+                {
+                    _completed = true;
+                    _signal.Release();
+                }
+            }
+
+            private static bool IsDroppableMotion(string? reqId, string line) =>
+                reqId == null && (line.StartsWith("MOUSE:MOVE:", StringComparison.Ordinal) ||
+                                  line.StartsWith("MOUSE:SCROLL:", StringComparison.Ordinal));
+
+            private static bool TryParseMoveDelta(string line, out int dx, out int dy)
+            {
+                dx = 0;
+                dy = 0;
+                if (!line.StartsWith("MOUSE:MOVE:", StringComparison.Ordinal)) return false;
+                var parts = line.Split(':');
+                return parts.Length == 4 &&
+                       int.TryParse(parts[2], out dx) &&
+                       int.TryParse(parts[3], out dy);
+            }
+        }
+
         private readonly Action<string, string> _sendResponse;
         private readonly IRemotePolicyStore _policy;
         private readonly InputCommandHandler _inputHandler;
         private readonly FileCommandHandler _fileHandler;
         private readonly SystemControlHandler _systemHandler;
-        private readonly ConcurrentDictionary<string, Channel<(string? ReqId, string Line)>> _inputQueues = new();
+        private readonly ConcurrentDictionary<string, ClientInputQueue> _inputQueues = new();
         private readonly ConcurrentDictionary<string, DevicePermissions> _clientPermissions = new();
         private readonly SemaphoreSlim _heavyWorkGate = new(8, 8);
         private readonly CancellationTokenSource _cts = new();
@@ -87,14 +200,13 @@ namespace ProPcRemote
             if (line.StartsWith("MOUSE:", StringComparison.Ordinal) ||
                 line.StartsWith("KEY:", StringComparison.Ordinal))
             {
-                var ch = _inputQueues.GetOrAdd(clientId, id =>
+                var q = _inputQueues.GetOrAdd(clientId, id =>
                 {
-                    var created = Channel.CreateBounded<(string?, string)>(
-                        new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest });
-                    _ = ProcessInputChannelAsync(id, created.Reader, _cts.Token);
+                    var created = new ClientInputQueue(256);
+                    _ = ProcessInputQueueAsync(id, created, _cts.Token);
                     return created;
                 });
-                ch.Writer.TryWrite((reqId, line));
+                q.TryEnqueue(reqId, line);
                 return;
             }
 
@@ -117,15 +229,18 @@ namespace ProPcRemote
             }
         }
 
-        private async Task ProcessInputChannelAsync(
+        private async Task ProcessInputQueueAsync(
             string clientId,
-            ChannelReader<(string? ReqId, string Line)> reader,
+            ClientInputQueue queue,
             CancellationToken token)
         {
             try
             {
-                await foreach (var item in reader.ReadAllAsync(token).ConfigureAwait(false))
-                    ExecuteAndRespond(clientId, item.ReqId, item.Line);
+                while (await queue.WaitToReadAsync(token).ConfigureAwait(false))
+                {
+                    while (queue.TryDequeue(out var item))
+                        ExecuteAndRespond(clientId, item.ReqId, item.Line);
+                }
             }
             catch (OperationCanceledException) { }
         }
@@ -239,8 +354,8 @@ namespace ProPcRemote
         public void Dispose()
         {
             _cts.Cancel();
-            foreach (var ch in _inputQueues.Values)
-                ch.Writer.TryComplete();
+            foreach (var q in _inputQueues.Values)
+                q.Complete();
             _inputQueues.Clear();
             _heavyWorkGate.Dispose();
             _cts.Dispose();

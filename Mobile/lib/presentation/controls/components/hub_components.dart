@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/models/custom_macro.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/services/network_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -74,9 +75,10 @@ Future<void> confirmAndExecuteCommand(
 
   if (settings.hapticFeedback) HapticFeedback.lightImpact();
   if (cmd.id == 'cmd_screenshot') {
-    ref.read(controlsViewModelProvider.notifier).recordCommandActivity(cmd);
     if (!context.mounted) return;
-    await showPcScreenshotDialog(context, ref);
+    // M37: record actual screenshot outcome after request completes.
+    final ok = await showPcScreenshotDialog(context, ref);
+    ref.read(controlsViewModelProvider.notifier).recordCommandActivity(cmd, success: ok);
     return;
   }
   final err = await ref.read(controlsViewModelProvider.notifier).executeCommand(cmd);
@@ -89,6 +91,79 @@ Future<void> confirmAndExecuteCommand(
         content: Text('Sent: ${cmd.name}'),
         duration: const Duration(milliseconds: 1100),
       ),
+    );
+  }
+}
+
+/// M10: applies consistent confirmation and biometric checks before running a macro.
+Future<void> confirmAndRunMacro(
+  BuildContext context,
+  WidgetRef ref,
+  CustomMacro macro,
+) async {
+  if (!ref.read(networkServiceProvider).isConnected) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect to PC before running macros')),
+      );
+    }
+    return;
+  }
+  final settings = ref.read(settingsViewModelProvider);
+  final p = context.palette;
+  final needsConfirm = macro.requiresConfirmation ||
+      (macro.hasDangerousStep && settings.confirmDangerousActions);
+
+  if (needsConfirm) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: Text(
+          'Run "${macro.label}"?',
+          style: TextStyle(color: p.textPrimary, fontSize: 17),
+        ),
+        content: Text(
+          'This macro will run ${macro.steps.length} step(s):\n${macro.steps.join('\n')}',
+          style: TextStyle(color: p.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: macro.hasDangerousStep ? p.error : p.primary,
+              foregroundColor: macro.hasDangerousStep ? Colors.white : p.onPrimary,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Run Macro'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+  }
+
+  if (macro.hasDangerousStep && settings.biometricEnabled) {
+    final ok = await ref
+        .read(biometricAuthProvider)
+        .authenticate(reason: 'Confirm macro "${macro.label}"');
+    if (!ok) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Authentication required for "${macro.label}"')),
+        );
+      }
+      return;
+    }
+  }
+
+  final err = await ref.read(controlsViewModelProvider.notifier).runCustomMacro(macro);
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(err ?? 'Macro "${macro.label}" executed')),
     );
   }
 }

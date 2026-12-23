@@ -111,15 +111,16 @@ void main() {
 
     await tester.tap(find.text('Reset All Pairing & Keys'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Reset All'));
+    await tester.tap(find.text('Reset Pairing'));
     await tester.pumpAndSettle();
 
     expect(fakeNet.resetCalled, isTrue);
     expect(fakeNet.savedPins, isEmpty);
     final element = tester.element(find.byType(AdvancedSettingsScreen));
     final settings = ProviderScope.containerOf(element).read(settingsViewModelProvider);
-    expect(settings.developerMode, isFalse);
-    expect(settings.pointerSpeed, closeTo(0.5, 1e-6));
+    // M09: Reset Pairing preserves unrelated user preferences instead of calling prefs.clear().
+    expect(settings.developerMode, isTrue);
+    expect(settings.pointerSpeed, closeTo(0.9, 1e-6));
   });
 
   testWidgets('MainScreen surfaces connected PC policy/blocked statusMessage in a SnackBar', (tester) async {

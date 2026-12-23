@@ -15,6 +15,7 @@ class SettingsState {
   final bool biometricEnabled;
   final double pointerSpeed;
   final bool naturalScrolling;
+  final bool fastTapClick;
   final bool hapticFeedback;
   final bool autoResumeTransfers;
   final bool autoReceivePcFiles;
@@ -33,6 +34,7 @@ class SettingsState {
     required this.biometricEnabled,
     required this.pointerSpeed,
     required this.naturalScrolling,
+    this.fastTapClick = false,
     required this.hapticFeedback,
     required this.autoResumeTransfers,
     this.autoReceivePcFiles = true,
@@ -52,6 +54,7 @@ class SettingsState {
     bool? biometricEnabled,
     double? pointerSpeed,
     bool? naturalScrolling,
+    bool? fastTapClick,
     bool? hapticFeedback,
     bool? autoResumeTransfers,
     bool? autoReceivePcFiles,
@@ -70,6 +73,7 @@ class SettingsState {
       biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       pointerSpeed: pointerSpeed ?? this.pointerSpeed,
       naturalScrolling: naturalScrolling ?? this.naturalScrolling,
+      fastTapClick: fastTapClick ?? this.fastTapClick,
       hapticFeedback: hapticFeedback ?? this.hapticFeedback,
       autoResumeTransfers: autoResumeTransfers ?? this.autoResumeTransfers,
       autoReceivePcFiles: autoReceivePcFiles ?? this.autoReceivePcFiles,
@@ -107,6 +111,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
       biometricEnabled: prefs.getBool('set_biometric') ?? false,
       pointerSpeed: prefs.getDouble('set_pointerSpeed') ?? 0.5,
       naturalScrolling: prefs.getBool('set_naturalScroll') ?? true,
+      fastTapClick: prefs.getBool('set_fastTapClick') ?? false,
       hapticFeedback: prefs.getBool('set_haptics') ?? true,
       autoResumeTransfers: prefs.getBool('set_autoResumeTransfers') ?? true,
       autoReceivePcFiles: prefs.getBool('set_autoReceivePcFiles') ?? true,
@@ -165,6 +170,11 @@ class SettingsViewModel extends Notifier<SettingsState> {
   void toggleNaturalScrolling(bool val) {
     state = state.copyWith(naturalScrolling: val);
     _saveBool('set_naturalScroll', val);
+  }
+
+  void toggleFastTapClick(bool val) {
+    state = state.copyWith(fastTapClick: val);
+    _saveBool('set_fastTapClick', val);
   }
 
   void toggleHaptics(bool val) {

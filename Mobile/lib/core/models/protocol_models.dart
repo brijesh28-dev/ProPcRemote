@@ -352,6 +352,7 @@ class NetworkState {
   final int rxPacketCount;
   final List<String> diagnosticsLog;
   final String? sasCode;
+  final String? protocolVersion;
   final String? pcMacAddress;
   final List<SavedPcProfile> savedPcs;
 
@@ -371,6 +372,7 @@ class NetworkState {
     this.rxPacketCount = 0,
     this.diagnosticsLog = const [],
     this.sasCode,
+    this.protocolVersion,
     this.pcMacAddress,
     this.savedPcs = const [],
   });
@@ -397,6 +399,8 @@ class NetworkState {
     List<String>? diagnosticsLog,
     String? sasCode,
     bool clearSasCode = false,
+    String? protocolVersion,
+    bool clearProtocolVersion = false,
     String? pcMacAddress,
     List<SavedPcProfile>? savedPcs,
   }) {
@@ -416,6 +420,7 @@ class NetworkState {
       rxPacketCount: rxPacketCount ?? this.rxPacketCount,
       diagnosticsLog: diagnosticsLog ?? this.diagnosticsLog,
       sasCode: clearSasCode ? null : (sasCode ?? this.sasCode),
+      protocolVersion: clearProtocolVersion ? null : (protocolVersion ?? this.protocolVersion),
       pcMacAddress: pcMacAddress ?? this.pcMacAddress,
       savedPcs: savedPcs ?? this.savedPcs,
     );

@@ -195,12 +195,14 @@ class FileBrowserScreen extends ConsumerWidget {
         ),
       );
       if (ok != true) return;
-      if (settings.biometricEnabled) {
-        final authed = await ref
-            .read(biometricAuthProvider)
-            .authenticate(reason: 'Confirm file deletion');
-        if (!authed) return;
-      }
+    }
+
+    // M11: biometric verification runs independently of the confirmation dialog toggle.
+    if (settings.biometricEnabled) {
+      final authed = await ref
+          .read(biometricAuthProvider)
+          .authenticate(reason: 'Confirm file deletion');
+      if (!authed) return;
     }
 
     if (singleFile != null && !state.selectedFileIds.contains(singleFile.id)) {
@@ -357,8 +359,52 @@ class FileBrowserScreen extends ConsumerWidget {
         ),
         _buildFilterAndSortBar(context, state, vm),
         Expanded(
-          child: files.isEmpty
+          child: state.directoryError != null
               ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.error_outline_rounded, color: p.error, size: 44),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Could not open folder',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          state.directoryError!,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: vm.navigateBack,
+                              icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                              label: const Text('Back'),
+                            ),
+                            const SizedBox(width: 10),
+                            FilledButton.icon(
+                              onPressed: vm.refreshCurrent,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : files.isEmpty
+                  ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -490,11 +536,39 @@ class FileBrowserScreen extends ConsumerWidget {
       ),
     );
 
+    final errorBanner = state.phoneError != null
+        ? Container(
+            margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: p.error.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline_rounded, color: p.error, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    state.phoneError!,
+                    style: TextStyle(color: p.error, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: vm.refreshCurrent,
+                  child: const Text('Retry', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          )
+        : null;
+
     final files = state.filteredFiles;
     if (files.isEmpty) {
       return Column(
         children: [
           locationBanner,
+          ?errorBanner,
           Expanded(
             child: Center(
               child: Padding(
@@ -533,6 +607,7 @@ class FileBrowserScreen extends ConsumerWidget {
     return Column(
       children: [
         locationBanner,
+        ?errorBanner,
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),

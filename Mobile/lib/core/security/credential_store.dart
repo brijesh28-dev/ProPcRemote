@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart' as fss;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,6 +8,7 @@ class StoredCredentials {
   final String? pairingPin;
   final String? pairTokenB64;
   final String? trustedPcPubB64;
+  final Map<String, String> pairTokensByPc;
 
   const StoredCredentials({
     this.deviceId,
@@ -14,6 +16,7 @@ class StoredCredentials {
     this.pairingPin,
     this.pairTokenB64,
     this.trustedPcPubB64,
+    this.pairTokensByPc = const {},
   });
 
   StoredCredentials copyWith({
@@ -25,6 +28,7 @@ class StoredCredentials {
     bool clearPairToken = false,
     String? trustedPcPubB64,
     bool clearTrustedPcPub = false,
+    Map<String, String>? pairTokensByPc,
   }) {
     return StoredCredentials(
       deviceId: deviceId ?? this.deviceId,
@@ -32,6 +36,7 @@ class StoredCredentials {
       pairingPin: clearPin ? null : (pairingPin ?? this.pairingPin),
       pairTokenB64: clearPairToken ? null : (pairTokenB64 ?? this.pairTokenB64),
       trustedPcPubB64: clearTrustedPcPub ? null : (trustedPcPubB64 ?? this.trustedPcPubB64),
+      pairTokensByPc: pairTokensByPc ?? this.pairTokensByPc,
     );
   }
 }
@@ -50,6 +55,7 @@ class SecureCredentialStore implements CredentialStore {
   static const _kPin = 'sec_pairing_pin';
   static const _kPairToken = 'sec_pair_token';
   static const _kTrustedPcPub = 'sec_trusted_pc_pub';
+  static const _kPairTokensByPc = 'sec_pair_tokens_by_pc';
 
   final fss.FlutterSecureStorage _storage;
 
@@ -59,14 +65,43 @@ class SecureCredentialStore implements CredentialStore {
               aOptions: fss.AndroidOptions(),
             );
 
+  static Map<String, String> _decodeTokensMap(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final map = <String, String>{};
+      decoded.forEach((k, v) {
+        if (k is String && k.isNotEmpty && v is String && v.isNotEmpty) {
+          map[k] = v;
+        }
+      });
+      return Map.unmodifiable(map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
   @override
   Future<StoredCredentials> readCredentials() async {
+    final tokensRaw = await _storage.read(key: _kPairTokensByPc);
+    final trustedPub = await _storage.read(key: _kTrustedPcPub);
+    final legacyTok = await _storage.read(key: _kPairToken);
+    final tokens = Map<String, String>.from(_decodeTokensMap(tokensRaw));
+    if (trustedPub != null &&
+        trustedPub.isNotEmpty &&
+        legacyTok != null &&
+        legacyTok.isNotEmpty &&
+        !tokens.containsKey(trustedPub)) {
+      tokens[trustedPub] = legacyTok;
+    }
     return StoredCredentials(
       deviceId: await _storage.read(key: _kDeviceId),
       privateKeyB64: await _storage.read(key: _kPrivKey),
       pairingPin: await _storage.read(key: _kPin),
-      pairTokenB64: await _storage.read(key: _kPairToken),
-      trustedPcPubB64: await _storage.read(key: _kTrustedPcPub),
+      pairTokenB64: legacyTok,
+      trustedPcPubB64: trustedPub,
+      pairTokensByPc: Map.unmodifiable(tokens),
     );
   }
 
@@ -85,6 +120,14 @@ class SecureCredentialStore implements CredentialStore {
     await writeOrDelete(_kPin, credentials.pairingPin);
     await writeOrDelete(_kPairToken, credentials.pairTokenB64);
     await writeOrDelete(_kTrustedPcPub, credentials.trustedPcPubB64);
+    if (credentials.pairTokensByPc.isEmpty) {
+      await _storage.delete(key: _kPairTokensByPc);
+    } else {
+      await _storage.write(
+        key: _kPairTokensByPc,
+        value: jsonEncode(credentials.pairTokensByPc),
+      );
+    }
   }
 
   @override
@@ -92,6 +135,7 @@ class SecureCredentialStore implements CredentialStore {
     await _storage.delete(key: _kPin);
     await _storage.delete(key: _kPairToken);
     await _storage.delete(key: _kTrustedPcPub);
+    await _storage.delete(key: _kPairTokensByPc);
   }
 
   @override
@@ -176,6 +220,7 @@ class InMemoryCredentialStore implements CredentialStore {
       clearPin: true,
       clearPairToken: true,
       clearTrustedPcPub: true,
+      pairTokensByPc: const {},
     );
   }
 

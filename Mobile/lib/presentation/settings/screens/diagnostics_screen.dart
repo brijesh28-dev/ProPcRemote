@@ -60,7 +60,9 @@ class DiagnosticsScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'PROTOCOL v2 IDENTITY & TRAFFIC',
+                  net.protocolVersion != null
+                      ? 'PROTOCOL ${net.protocolVersion!.toUpperCase()} IDENTITY & TRAFFIC'
+                      : 'IDENTITY & TRAFFIC',
                   style: TextStyle(
                     color: p.textMuted,
                     fontSize: 11,
@@ -70,6 +72,7 @@ class DiagnosticsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 12),
                 _row(p, 'Session State', net.isConnected ? 'Encrypted Online' : 'Offline'),
+                _row(p, 'Protocol Version', net.protocolVersion ?? 'Not negotiated'),
                 _row(p, 'PC Host', net.connectedHost ?? 'None'),
                 _row(p, 'PC Address', net.connectedIp ?? '--'),
                 _row(p, 'Latency', net.latencyMs > 0 ? '${net.latencyMs} ms' : '--'),

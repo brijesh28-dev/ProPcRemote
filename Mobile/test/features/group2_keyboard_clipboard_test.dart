@@ -30,6 +30,7 @@ class _FakeNetGroup2 extends NetworkService {
     sentPayloads.add('QUERY:$query');
     if (query.startsWith('SET:CLIPBOARD:')) return nextSetClipboardReply;
     if (query == 'GET:CLIPBOARD') return nextGetClipboardReply;
+    if (query == 'CMD:Paste') return 'OK';
     return null;
   }
 }
@@ -82,6 +83,7 @@ void main() {
     expect(fakeNet.sentPayloads.any((e) => e == 'CMD:Paste' || e == 'QUERY:CMD:Paste'), isTrue);
 
     // If SET:CLIPBOARD fails on PC, Paste must NOT run and error must surface
+    ScaffoldMessenger.of(tester.element(find.byType(ToolsSection))).clearSnackBars();
     fakeNet.sentPayloads.clear();
     fakeNet.nextSetClipboardReply = 'ERROR:CLIPBOARD_FAILED';
     await tester.tap(find.text('Paste to PC'));

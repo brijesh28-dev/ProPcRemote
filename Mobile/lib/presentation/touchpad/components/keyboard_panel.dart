@@ -4,15 +4,19 @@ import '../../../core/theme/app_colors.dart';
 
 class KeyboardPanel extends StatefulWidget {
   final Function(String) onSendText;
+  final Future<String?> Function(String)? onSendTextConfirmed;
   final Function(String) onKeyCommand;
   final Function(String) onSendRaw;
+  final VoidCallback? onLockRequested;
   final bool hapticFeedback;
 
   const KeyboardPanel({
     super.key,
     required this.onSendText,
+    this.onSendTextConfirmed,
     required this.onKeyCommand,
     required this.onSendRaw,
+    this.onLockRequested,
     this.hapticFeedback = true,
   });
 
@@ -23,13 +27,32 @@ class KeyboardPanel extends StatefulWidget {
 class _KeyboardPanelState extends State<KeyboardPanel> {
   final TextEditingController _textController = TextEditingController();
   bool _showFnKeys = false;
+  bool _sendingText = false;
 
-  void _submitText() {
+  Future<void> _submitText() async {
     final text = _textController.text;
-    if (text.isNotEmpty) {
-      if (widget.hapticFeedback) HapticFeedback.lightImpact();
+    if (text.isEmpty || _sendingText) return;
+    if (widget.hapticFeedback) HapticFeedback.lightImpact();
+    final confirmedFn = widget.onSendTextConfirmed;
+    if (confirmedFn == null) {
       widget.onSendText(text);
       _textController.clear();
+      return;
+    }
+    setState(() => _sendingText = true);
+    try {
+      final err = await confirmedFn(text);
+      if (!mounted) return;
+      if (err == null) {
+        _textController.clear();
+      } else {
+        // M14: keep draft text intact and display an actionable error.
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingText = false);
     }
   }
 
@@ -90,7 +113,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                         controller: _textController,
                         style: TextStyle(color: p.textPrimary, fontSize: 14),
                         decoration: InputDecoration(
-                          hintText: 'Type text to send to PC...',
+                          hintText: 'Type text, then tap Send...',
                           hintStyle: TextStyle(
                             color: p.textDisabled,
                             fontSize: 13,
@@ -147,7 +170,13 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                           _buildSmallPill(
                             context,
                             label: 'Win+L',
-                            onTap: () => _sendCombo('CMD:Lock'),
+                            onTap: () {
+                              if (widget.onLockRequested != null) {
+                                widget.onLockRequested!();
+                              } else {
+                                _sendCombo('CMD:Lock');
+                              }
+                            },
                           ),
                           const SizedBox(width: 6),
                           _buildSmallPill(

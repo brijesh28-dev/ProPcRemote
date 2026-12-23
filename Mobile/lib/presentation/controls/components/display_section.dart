@@ -8,6 +8,7 @@ class DisplaySection extends StatelessWidget {
   final bool isConnected;
   final String selectedDisplay;
   final List<DisplayInfo> availableDisplays;
+  final String? displaysError;
   final ValueChanged<double>? onBrightnessChangeStart;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onBrightnessChangeEnd;
@@ -22,6 +23,7 @@ class DisplaySection extends StatelessWidget {
     this.isConnected = true,
     required this.selectedDisplay,
     required this.availableDisplays,
+    this.displaysError,
     this.onBrightnessChangeStart,
     required this.onBrightnessChanged,
     required this.onBrightnessChangeEnd,
@@ -106,6 +108,21 @@ class DisplaySection extends StatelessWidget {
               ),
             const SizedBox(height: 14),
             Divider(color: p.border, height: 1),
+            if (displaysError != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(Icons.error_outline_rounded, size: 14, color: p.error),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      displaysError!,
+                      style: TextStyle(color: p.error, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Text(
               'Screenshot Display',

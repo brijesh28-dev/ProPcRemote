@@ -184,9 +184,21 @@ class TransferCard extends StatelessWidget {
                   icon: Icon(Icons.close_rounded, color: p.textMuted, size: 20),
                   onPressed: onCancel,
                 ),
-              ] else if (isCompleted)
-                Icon(Icons.check_circle_rounded, color: p.success, size: 20)
-              else if (isDeclined)
+              ] else if (isCompleted) ...[
+                if (!transfer.checksumVerified && onRetry != null)
+                  IconButton(
+                    icon: Icon(Icons.refresh_rounded, color: p.primary, size: 18),
+                    tooltip: 'Retry to verify checksum',
+                    onPressed: onRetry,
+                  ),
+                Icon(
+                  transfer.checksumVerified
+                      ? Icons.check_circle_rounded
+                      : Icons.verified_user_outlined,
+                  color: transfer.checksumVerified ? p.success : Colors.amberAccent,
+                  size: 20,
+                ),
+              ] else if (isDeclined)
                 Icon(Icons.block_rounded, color: p.error, size: 20)
               else if (isFailed || isCancelled) ...[
                 if (onRetry != null)
@@ -245,6 +257,30 @@ class TransferCard extends StatelessWidget {
                         'SHA-256',
                         style: TextStyle(
                           color: p.success,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (isCompleted) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.amberAccent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(Icons.warning_amber_rounded, size: 11, color: Colors.amberAccent),
+                      SizedBox(width: 4),
+                      Text(
+                        'Unverified',
+                        style: TextStyle(
+                          color: Colors.amberAccent,
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
                         ),

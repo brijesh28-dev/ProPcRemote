@@ -77,7 +77,7 @@ class QuickActionsSection extends ConsumerWidget {
     }
 
     if (settings.biometricEnabled &&
-        (pcCmd == 'Shutdown' || pcCmd == 'Restart' || pcCmd == 'Sleep')) {
+        (pcCmd == 'Shutdown' || pcCmd == 'Restart' || pcCmd == 'Sleep' || pcCmd == 'Lock')) {
       final authed = await ref
           .read(biometricAuthProvider)
           .authenticate(reason: 'Confirm PC $actionText');
@@ -115,7 +115,9 @@ class QuickActionsSection extends ConsumerWidget {
                   label: 'Lock',
                   icon: Icons.lock_outline,
                   enabled: isConnected,
-                  onTap: () => _dispatch(context, ref, 'Lock', 'Lock command sent'),
+                  onTap: () => _confirmAndDispatch(
+                    context, ref, 'Lock PC?', 'The PC session will lock.', 'Lock', 'Lock',
+                  ),
                 ),
               ),
               const SizedBox(width: 8),

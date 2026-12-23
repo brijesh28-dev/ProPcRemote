@@ -97,13 +97,16 @@ class TransferQueueService {
       String? terminalState,
     }) onProgress,
   }) async {
-    final dir = await phoneRepo.resolveDownloadsDir();
-    final outFile = await phoneRepo.uniqueFileInDir(dir, fileName);
-    final partFile = (resumePartialPath != null && resumePartialPath.isNotEmpty)
-        ? File(resumePartialPath)
-        : File('${outFile.path}.propc.part');
-
+    Directory? dir;
+    File? partFile;
     try {
+      dir = await phoneRepo.resolveDownloadsDir();
+      partFile = (resumePartialPath != null && resumePartialPath.isNotEmpty)
+          ? File(resumePartialPath)
+          : await phoneRepo.reserveStagingFile(dir, fileName, transferId);
+      // Persist the staging path before moving any bytes so a kill/restart can recover it.
+      onProgress(partialPath: partFile.path);
+
       final meter = TransferSpeedMeter();
       var transferredBytes = 0;
 
@@ -351,6 +354,7 @@ class TransferQueueService {
         bytesPerSec: 0,
         peakBytesPerSec: finalStats.peakBps,
         checksumVerified: verified,
+        speed: verified ? null : 'Unverified (no SHA-256)',
         savedPath: exported.path,
         savedDisplayPath: exported.displayPath,
         clearPartialPath: true,
@@ -365,15 +369,16 @@ class TransferQueueService {
       }
       return exported.path;
     } catch (e) {
-      if (!autoResume && await partFile.exists()) {
+      final staged = partFile;
+      if (!autoResume && staged != null && await staged.exists()) {
         try {
-          await partFile.delete();
+          await staged.delete();
         } catch (_) {}
       }
       onProgress(
         bytesPerSec: 0,
-        partialPath: autoResume ? partFile.path : null,
-        clearPartialPath: !autoResume,
+        partialPath: (autoResume && staged != null) ? staged.path : null,
+        clearPartialPath: !autoResume || staged == null,
         errorMessage: '$e',
         terminalState: 'failed',
       );

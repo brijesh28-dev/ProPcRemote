@@ -201,7 +201,11 @@ class _FilesHeaderState extends State<FilesHeader> {
                     onChanged: widget.onSearchChanged,
                     style: TextStyle(color: p.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: 'Filter current view...',
+                      hintText: switch (widget.currentTab) {
+                        FilesTab.pc => 'Filter current folder (not recursive)...',
+                        FilesTab.phone => 'Filter phone downloads...',
+                        FilesTab.transfers => 'Filter transfers...',
+                      },
                       hintStyle: TextStyle(color: p.textDisabled, fontSize: 13),
                       border: InputBorder.none,
                       isDense: true,

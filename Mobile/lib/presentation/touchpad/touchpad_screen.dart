@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../common/offline_banner.dart';
+import '../controls/components/hub_components.dart';
+import '../controls/controls_viewmodel.dart';
 import 'touchpad_viewmodel.dart';
 import 'components/touchpad_header.dart';
 import 'components/integrated_trackpad.dart';
@@ -38,12 +40,16 @@ class TouchpadScreen extends ConsumerWidget {
             const SizedBox(height: 6),
             Expanded(
               child: switch (state.currentMode) {
-                TouchpadMode.touchpad => _buildTrackpadMode(context, state, vm),
-                TouchpadMode.keyboard => _buildKeyboardMode(context, state, vm),
-                TouchpadMode.hybrid => _buildSplitMode(context, state, vm),
+                TouchpadMode.touchpad => _buildTrackpadMode(context, ref, state, vm),
+                TouchpadMode.keyboard => _buildKeyboardMode(context, ref, state, vm),
+                TouchpadMode.hybrid => _buildSplitMode(context, ref, state, vm),
                 TouchpadMode.present => PresentationPanel(
                     onSendRaw: vm.sendShortcut,
                     onPointerMove: vm.onPointerMoveOnly,
+                    elapsedSeconds: state.presentationElapsedSeconds,
+                    isRunning: state.isPresentationTimerRunning,
+                    onToggleTimer: vm.togglePresentationTimer,
+                    onResetTimer: vm.resetPresentationTimer,
                     hapticFeedback: state.hapticFeedback,
                   ),
               },
@@ -55,8 +61,22 @@ class TouchpadScreen extends ConsumerWidget {
     );
   }
 
+  void _confirmLock(BuildContext context, WidgetRef ref) {
+    final lockCmd = ref
+        .read(controlsViewModelProvider)
+        .allCommands
+        .where((c) => c.id == 'cmd_lock')
+        .firstOrNull;
+    if (lockCmd != null) {
+      confirmAndExecuteCommand(context, ref, lockCmd);
+    } else {
+      ref.read(touchpadViewModelProvider.notifier).sendShortcut('CMD:Lock');
+    }
+  }
+
   Widget _buildTrackpadMode(
     BuildContext context,
+    WidgetRef ref,
     TouchpadState state,
     TouchpadViewModel vm,
   ) {
@@ -88,6 +108,7 @@ class TouchpadScreen extends ConsumerWidget {
             isDragLocked: state.isDragLocked,
             onToggleDragLock: vm.toggleDragLock,
             scrollMode: state.scrollMode,
+            fastTapClick: state.fastTapClick,
             hapticFeedback: state.hapticFeedback,
           ),
         ),
@@ -96,6 +117,10 @@ class TouchpadScreen extends ConsumerWidget {
           shortcuts: state.quickShortcuts,
           onTap: (shortcut) {
             if (state.hapticFeedback) HapticFeedback.lightImpact();
+            if (shortcut.rawCmd == 'CMD:Lock') {
+              _confirmLock(context, ref);
+              return;
+            }
             vm.sendShortcut(
               shortcut.rawCmd.isNotEmpty ? shortcut.rawCmd : shortcut.keys,
             );
@@ -107,6 +132,7 @@ class TouchpadScreen extends ConsumerWidget {
 
   Widget _buildKeyboardMode(
     BuildContext context,
+    WidgetRef ref,
     TouchpadState state,
     TouchpadViewModel vm,
   ) {
@@ -127,8 +153,10 @@ class TouchpadScreen extends ConsumerWidget {
         Expanded(
           child: KeyboardPanel(
             onSendText: vm.sendKeyboardText,
+            onSendTextConfirmed: vm.sendKeyboardTextConfirmed,
             onKeyCommand: vm.sendKeyCommand,
             onSendRaw: vm.sendShortcut,
+            onLockRequested: () => _confirmLock(context, ref),
             hapticFeedback: state.hapticFeedback,
           ),
         ),
@@ -137,6 +165,10 @@ class TouchpadScreen extends ConsumerWidget {
           shortcuts: state.quickShortcuts,
           onTap: (shortcut) {
             if (state.hapticFeedback) HapticFeedback.lightImpact();
+            if (shortcut.rawCmd == 'CMD:Lock') {
+              _confirmLock(context, ref);
+              return;
+            }
             vm.sendShortcut(
               shortcut.rawCmd.isNotEmpty ? shortcut.rawCmd : shortcut.keys,
             );
@@ -148,6 +180,7 @@ class TouchpadScreen extends ConsumerWidget {
 
   Widget _buildSplitMode(
     BuildContext context,
+    WidgetRef ref,
     TouchpadState state,
     TouchpadViewModel vm,
   ) {
@@ -171,6 +204,7 @@ class TouchpadScreen extends ConsumerWidget {
             isDragLocked: state.isDragLocked,
             onToggleDragLock: vm.toggleDragLock,
             scrollMode: state.scrollMode,
+            fastTapClick: state.fastTapClick,
             hapticFeedback: state.hapticFeedback,
             showCursorHint: true,
           ),
@@ -191,8 +225,10 @@ class TouchpadScreen extends ConsumerWidget {
           flex: 5,
           child: KeyboardPanel(
             onSendText: vm.sendKeyboardText,
+            onSendTextConfirmed: vm.sendKeyboardTextConfirmed,
             onKeyCommand: vm.sendKeyCommand,
             onSendRaw: vm.sendShortcut,
+            onLockRequested: () => _confirmLock(context, ref),
             hapticFeedback: state.hapticFeedback,
           ),
         ),

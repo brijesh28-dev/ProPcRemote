@@ -38,7 +38,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val COPY_BUFFER_BYTES = 256 * 1024
     }
 
-    private var pendingSharePayload: Map<String, String>? = null
+    private val pendingShareQueue: ArrayDeque<Map<String, String>> = ArrayDeque()
 
     private data class PendingLegacyExport(
         val sourcePath: String,
@@ -56,9 +56,13 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "consumePendingShare" -> {
-                        val payload = pendingSharePayload
-                        pendingSharePayload = null
+                        val payload = pendingShareQueue.removeFirstOrNull()
                         result.success(payload)
+                    }
+                    "consumeAllPendingShares" -> {
+                        val batch = pendingShareQueue.toList()
+                        pendingShareQueue.clear()
+                        result.success(batch)
                     }
                     "sendEmail" -> handleSendEmail(
                         call.argument<String>("to"),
@@ -100,8 +104,50 @@ class MainActivity : FlutterFragmentActivity() {
         captureShareIntent(intent)
     }
 
+    private fun resolveDisplayName(uri: Uri): String {
+        var displayName = "shared_file"
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val n = c.getString(0)
+                    if (!n.isNullOrBlank()) displayName = n
+                }
+            }
+        } catch (_: Exception) {}
+        return displayName
+    }
+
     private fun captureShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = mutableListOf<Uri>()
+            val extraList: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            }
+            if (extraList != null) {
+                uris.addAll(extraList.filterNotNull())
+            } else {
+                intent.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                }
+            }
+            for (uri in uris) {
+                pendingShareQueue.addLast(
+                    mapOf(
+                        "type" to "file",
+                        "uri" to uri.toString(),
+                        "fileName" to resolveDisplayName(uri),
+                    ),
+                )
+            }
+            return
+        }
+        if (action != Intent.ACTION_SEND) return
         val streamUri: Uri? = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
@@ -111,25 +157,18 @@ class MainActivity : FlutterFragmentActivity() {
             if (clip.itemCount > 0) clip.getItemAt(0)?.uri else null
         }
         if (streamUri != null) {
-            var displayName = "shared_file"
-            try {
-                contentResolver.query(streamUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val n = c.getString(0)
-                        if (!n.isNullOrBlank()) displayName = n
-                    }
-                }
-            } catch (_: Exception) {}
-            pendingSharePayload = mapOf(
-                "type" to "file",
-                "uri" to streamUri.toString(),
-                "fileName" to displayName,
+            pendingShareQueue.addLast(
+                mapOf(
+                    "type" to "file",
+                    "uri" to streamUri.toString(),
+                    "fileName" to resolveDisplayName(streamUri),
+                ),
             )
             return
         }
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-        if (!sharedText.isNullOrBlank()) {
-            pendingSharePayload = mapOf("type" to "text", "text" to sharedText)
+        if (!sharedText.isNullOrEmpty()) {
+            pendingShareQueue.addLast(mapOf("type" to "text", "text" to sharedText))
         }
     }
 

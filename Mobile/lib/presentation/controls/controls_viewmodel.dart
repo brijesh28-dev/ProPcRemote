@@ -91,8 +91,11 @@ class ControlsState {
   // Live PC Apps & Processes
   final List<RemoteAppInfo> runningApps;
   final bool isLoadingApps;
+  final String? appsError;
   final List<RemoteAppInfo> runningProcesses;
   final bool isLoadingProcesses;
+  final String? processesError;
+  final String? displaysError;
   final List<CustomMacro> customMacros;
 
   const ControlsState({
@@ -116,8 +119,11 @@ class ControlsState {
     this.powerMode = 'Balanced',
     this.runningApps = const [],
     this.isLoadingApps = false,
+    this.appsError,
     this.runningProcesses = const [],
     this.isLoadingProcesses = false,
+    this.processesError,
+    this.displaysError,
     this.customMacros = CustomMacro.defaultPresets,
   });
 
@@ -146,8 +152,14 @@ class ControlsState {
     String? powerMode,
     List<RemoteAppInfo>? runningApps,
     bool? isLoadingApps,
+    String? appsError,
+    bool clearAppsError = false,
     List<RemoteAppInfo>? runningProcesses,
     bool? isLoadingProcesses,
+    String? processesError,
+    bool clearProcessesError = false,
+    String? displaysError,
+    bool clearDisplaysError = false,
     List<CustomMacro>? customMacros,
   }) {
     return ControlsState(
@@ -171,8 +183,11 @@ class ControlsState {
       powerMode: powerMode ?? this.powerMode,
       runningApps: runningApps ?? this.runningApps,
       isLoadingApps: isLoadingApps ?? this.isLoadingApps,
+      appsError: clearAppsError ? null : (appsError ?? this.appsError),
       runningProcesses: runningProcesses ?? this.runningProcesses,
       isLoadingProcesses: isLoadingProcesses ?? this.isLoadingProcesses,
+      processesError: clearProcessesError ? null : (processesError ?? this.processesError),
+      displaysError: clearDisplaysError ? null : (displaysError ?? this.displaysError),
       customMacros: customMacros ?? this.customMacros,
     );
   }
@@ -194,6 +209,15 @@ class ControlsViewModel extends Notifier<ControlsState> {
   int? _pendingBrightnessPct;
   Timer? _volumeThrottle;
   Timer? _brightnessThrottle;
+  String? _lastHostKey;
+
+  String? _hostKey(NetworkState s) {
+    final pub = s.trustedPcPubB64;
+    if (pub != null && pub.isNotEmpty) return pub;
+    final host = s.connectedHost;
+    if (host != null && host.isNotEmpty) return host;
+    return s.connectedIp;
+  }
 
   @override
   ControlsState build() {
@@ -203,8 +227,26 @@ class ControlsViewModel extends Notifier<ControlsState> {
     });
     ref.listen(networkServiceProvider, (prev, next) {
       final becameConnected = !(prev?.isConnected ?? false) && next.isConnected;
+      final nextHostKey = next.isConnected ? _hostKey(next) : null;
+      final hostChanged = next.isConnected &&
+          _lastHostKey != null &&
+          nextHostKey != null &&
+          nextHostKey != _lastHostKey;
+      if (hostChanged || (!next.isConnected && (prev?.isConnected ?? false))) {
+        // M38: clear obsolete host-scoped lists and errors on disconnect or host switch.
+        state = state.copyWith(
+          runningApps: const [],
+          runningProcesses: const [],
+          availableDisplays: const [DisplayInfo(id: 'Primary', name: 'Primary', isPrimary: true)],
+          selectedDisplay: 'Primary',
+          clearAppsError: true,
+          clearProcessesError: true,
+          clearDisplaysError: true,
+        );
+      }
+      if (next.isConnected) _lastHostKey = nextHostKey;
       _syncFromNetwork(next);
-      if (becameConnected) {
+      if (becameConnected || hostChanged) {
         unawaited(refreshDisplays());
       }
     });
@@ -222,12 +264,12 @@ class ControlsViewModel extends Notifier<ControlsState> {
       ControlCategory(id: 'windows', name: 'WINDOWS', description: 'Window management and multitasking', icon: Icons.window),
       ControlCategory(id: 'input', name: 'INPUT', description: 'Clipboard shortcuts and quick keys', icon: Icons.keyboard),
       ControlCategory(id: 'network', name: 'NETWORK & DEVICES', description: 'Wi-Fi, Bluetooth, DNS and toggles', icon: Icons.wifi),
-      ControlCategory(id: 'capture', name: 'SCREEN & CLIPBOARD', description: 'Live screenshot preview and clipboard sync', icon: Icons.camera_alt),
+      ControlCategory(id: 'capture', name: 'SCREEN & CLIPBOARD', description: 'On-demand screen snapshot & clipboard sync', icon: Icons.camera_alt),
       ControlCategory(id: 'storage', name: 'STORAGE & TOOLS', description: 'C: Drive, Recycle Bin, Terminal & PowerShell', icon: Icons.build),
     ];
 
     final rawCommands = [
-      const ControlCommand(id: 'cmd_lock', name: 'Lock PC', icon: Icons.lock, categoryId: 'system', isFavorite: true),
+      const ControlCommand(id: 'cmd_lock', name: 'Lock PC', icon: Icons.lock, categoryId: 'system', isFavorite: true, isDangerous: true),
       const ControlCommand(id: 'cmd_sleep', name: 'Sleep', icon: Icons.nightlight_round, categoryId: 'system', isDangerous: true),
       const ControlCommand(id: 'cmd_restart', name: 'Restart', icon: Icons.restart_alt, categoryId: 'system', isDangerous: true),
       const ControlCommand(id: 'cmd_shutdown', name: 'Shutdown', icon: Icons.power_settings_new, categoryId: 'system', isDangerous: true),
@@ -255,7 +297,7 @@ class ControlsViewModel extends Notifier<ControlsState> {
       const ControlCommand(id: 'cmd_proc_taskmgr', name: 'Task Manager', icon: Icons.list_alt, categoryId: 'processes'),
 
       const ControlCommand(id: 'cmd_net_flush_dns', name: 'Flush DNS', icon: Icons.cleaning_services, categoryId: 'network'),
-      const ControlCommand(id: 'cmd_net_wifi', name: 'Toggle Wi-Fi', icon: Icons.wifi, categoryId: 'network'),
+      const ControlCommand(id: 'cmd_net_wifi', name: 'Toggle Wi-Fi', icon: Icons.wifi, categoryId: 'network', isDangerous: true),
       const ControlCommand(id: 'cmd_dev_bt', name: 'Toggle Bluetooth', icon: Icons.bluetooth, categoryId: 'network'),
 
       const ControlCommand(id: 'cmd_screenshot', name: 'Screenshot', icon: Icons.camera_alt, categoryId: 'capture', isFavorite: true),
@@ -267,6 +309,7 @@ class ControlsViewModel extends Notifier<ControlsState> {
     ].map((c) => savedFavs != null ? c.copyWith(isFavorite: savedFavs.contains(c.id)) : c).toList(growable: false);
 
     final net = ref.read(networkServiceProvider);
+    _lastHostKey = net.isConnected ? _hostKey(net) : null;
     final t = net.telemetry;
     if (net.isConnected) {
       unawaited(Future.microtask(refreshDisplays));
@@ -556,16 +599,25 @@ class ControlsViewModel extends Notifier<ControlsState> {
     _sendCmd('TurnOffDisplay');
   }
 
-  void selectDisplay(String displayId) {
-    if (!state.isConnected) return;
-    state = state.copyWith(selectedDisplay: displayId);
-    sendRaw('SET:DISPLAY:$displayId');
+  /// M39: keeps the previous display selection until the PC acknowledges SET:DISPLAY.
+  Future<String?> selectDisplay(String displayId) async {
+    if (!state.isConnected) return 'Connect to PC before selecting display.';
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('SET:DISPLAY:$displayId');
+    final err = _formatCommandError(rsp);
+    if (err == null && ref.mounted) {
+      state = state.copyWith(selectedDisplay: displayId);
+    }
+    return err;
   }
 
   Future<void> refreshDisplays() async {
     try {
       final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:DISPLAYS');
-      if (!ref.mounted || raw == null || raw.isEmpty || raw.startsWith('ERROR:') || raw.startsWith('BLOCKED:')) {
+      if (!ref.mounted) return;
+      if (raw == null || raw.isEmpty || raw.startsWith('ERROR:') || raw.startsWith('BLOCKED:')) {
+        state = state.copyWith(
+          displaysError: _formatCommandError(raw) ?? 'Could not load displays.',
+        );
         return;
       }
       final decoded = jsonDecode(raw) as List<dynamic>;
@@ -579,51 +631,59 @@ class ControlsViewModel extends Notifier<ControlsState> {
         state = state.copyWith(
           availableDisplays: displays,
           selectedDisplay: hasCurrent ? state.selectedDisplay : primary.id,
+          clearDisplaysError: true,
         );
+      } else {
+        state = state.copyWith(clearDisplaysError: true);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (ref.mounted) {
+        state = state.copyWith(displaysError: 'Failed to parse display list: $e');
+      }
+    }
   }
 
-  void toggleBluetooth() {
-    if (!state.isConnected) return;
-    _sendCmd('ToggleBluetooth');
+  /// M41: returns structured error text on unsupported/denied/timeout instead of silent sendRaw.
+  Future<String?> toggleBluetooth() async {
+    if (!state.isConnected) return 'Connect to PC before toggling Bluetooth.';
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:ToggleBluetooth');
+    return _formatCommandError(rsp);
   }
 
-  void toggleWifi() {
-    if (!state.isConnected) return;
-    _sendCmd('ToggleWifi');
+  Future<String?> toggleWifi() async {
+    if (!state.isConnected) return 'Connect to PC before toggling Wi-Fi.';
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:ToggleWifi');
+    return _formatCommandError(rsp);
   }
 
-  void toggleNightLight() {
-    if (!state.isConnected) return;
+  Future<String?> toggleNightLight() async {
+    if (!state.isConnected) return 'Connect to PC before toggling Night Light.';
     final prev = state.nightLight;
     _nightLightHoldUntil = ref.read(clockProvider).now().add(_telemetryHoldDuration);
     state = state.copyWith(nightLight: !prev);
-    unawaited(
-      ref.read(networkServiceProvider.notifier).sendQuery('CMD:ToggleNightLight').then((rsp) {
-        if (ref.mounted && rsp != 'OK') {
-          _nightLightHoldUntil = null;
-          state = state.copyWith(nightLight: prev);
-        }
-      }),
-    );
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:ToggleNightLight');
+    final err = _formatCommandError(rsp);
+    if (err != null && ref.mounted) {
+      _nightLightHoldUntil = null;
+      state = state.copyWith(nightLight: prev);
+    }
+    return err;
   }
 
-  void setPowerMode(String mode) {
-    if (!state.isConnected) return;
+  Future<String?> setPowerMode(String mode) async {
+    if (!state.isConnected) return 'Connect to PC before changing power mode.';
     final prev = state.powerMode;
     state = state.copyWith(powerMode: mode);
-    unawaited(
-      ref.read(networkServiceProvider.notifier).sendQuery('CMD:SetPowerMode|$mode').then((rsp) {
-        if (ref.mounted && rsp != 'OK') {
-          state = state.copyWith(powerMode: prev);
-        }
-      }),
-    );
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:SetPowerMode|$mode');
+    final err = _formatCommandError(rsp);
+    if (err != null && ref.mounted) {
+      state = state.copyWith(powerMode: prev);
+    }
+    return err;
   }
 
   Future<void> refreshRunningApps() async {
-    state = state.copyWith(isLoadingApps: true);
+    state = state.copyWith(isLoadingApps: true, clearAppsError: true);
     try {
       final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:APPS');
       if (!ref.mounted) return;
@@ -633,17 +693,27 @@ class ControlsViewModel extends Notifier<ControlsState> {
             .whereType<Map<String, dynamic>>()
             .map(RemoteAppInfo.fromJson)
             .toList(growable: false);
-        state = state.copyWith(runningApps: apps, isLoadingApps: false);
+        state = state.copyWith(runningApps: apps, isLoadingApps: false, clearAppsError: true);
         return;
       }
-    } catch (_) {}
-    if (ref.mounted) {
-      state = state.copyWith(isLoadingApps: false);
+      state = state.copyWith(
+        runningApps: const [],
+        isLoadingApps: false,
+        appsError: _formatCommandError(raw) ?? 'Could not load running apps.',
+      );
+    } catch (e) {
+      if (ref.mounted) {
+        state = state.copyWith(
+          runningApps: const [],
+          isLoadingApps: false,
+          appsError: 'Failed to load running apps: $e',
+        );
+      }
     }
   }
 
   Future<void> refreshRunningProcesses() async {
-    state = state.copyWith(isLoadingProcesses: true);
+    state = state.copyWith(isLoadingProcesses: true, clearProcessesError: true);
     try {
       final raw = await ref.read(networkServiceProvider.notifier).sendQuery('GET:PROCESSES');
       if (!ref.mounted) return;
@@ -653,12 +723,26 @@ class ControlsViewModel extends Notifier<ControlsState> {
             .whereType<Map<String, dynamic>>()
             .map(RemoteAppInfo.fromJson)
             .toList(growable: false);
-        state = state.copyWith(runningProcesses: procs, isLoadingProcesses: false);
+        state = state.copyWith(
+          runningProcesses: procs,
+          isLoadingProcesses: false,
+          clearProcessesError: true,
+        );
         return;
       }
-    } catch (_) {}
-    if (ref.mounted) {
-      state = state.copyWith(isLoadingProcesses: false);
+      state = state.copyWith(
+        runningProcesses: const [],
+        isLoadingProcesses: false,
+        processesError: _formatCommandError(raw) ?? 'Could not load running processes.',
+      );
+    } catch (e) {
+      if (ref.mounted) {
+        state = state.copyWith(
+          runningProcesses: const [],
+          isLoadingProcesses: false,
+          processesError: 'Failed to load running processes: $e',
+        );
+      }
     }
   }
 
@@ -705,12 +789,18 @@ class ControlsViewModel extends Notifier<ControlsState> {
     return rsp;
   }
 
-  Future<String> getClipboard() async {
-    return await ref.read(networkServiceProvider.notifier).sendQuery('GET:CLIPBOARD') ?? '';
+  /// M36: preserves null (timeout/disconnect) distinct from empty string (empty clipboard).
+  Future<String?> getClipboard() async {
+    return await ref.read(networkServiceProvider.notifier).sendQuery('GET:CLIPBOARD');
   }
 
   Future<String?> sendClipboardToPc(String text) async {
     return await ref.read(networkServiceProvider.notifier).sendQuery('SET:CLIPBOARD:$text');
+  }
+
+  Future<String?> pasteOnPc() async {
+    final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('CMD:Paste');
+    return _formatCommandError(rsp);
   }
 
   Future<String> getSysInfo() async {
@@ -733,17 +823,24 @@ class ControlsViewModel extends Notifier<ControlsState> {
     if (!ref.read(networkServiceProvider).isConnected) {
       return 'Connect to PC first.';
     }
-    for (final step in macro.steps) {
-      if (!CustomMacro.isValidStep(step)) return 'Invalid macro step: $step';
+    // M42: validate every step before executing any step.
+    final badStep = CustomMacro.validateAllSteps(macro.steps);
+    if (badStep != null) {
+      return 'Step ${badStep.index + 1} invalid (${badStep.step}): ${badStep.error}';
+    }
+    for (var i = 0; i < macro.steps.length; i++) {
+      final step = macro.steps[i];
       final rsp = await ref.read(networkServiceProvider.notifier).sendQuery(step);
-      if (rsp == null) return 'No response during "${macro.label}".';
-      if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
-      if (rsp == 'BLOCKED:PERMISSION_DENIED') return 'Blocked by PC device permissions.';
+      if (rsp == null) return 'No response at step ${i + 1} during "${macro.label}".';
+      if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode at step ${i + 1}.';
+      if (rsp == 'BLOCKED:PERMISSION_DENIED') {
+        return 'Blocked by PC device permissions at step ${i + 1}.';
+      }
       if (rsp == 'UNKNOWN' ||
           rsp == 'UNKNOWN_CMD' ||
           rsp.startsWith('BLOCKED:') ||
           rsp.startsWith('ERROR:')) {
-        return 'Macro step failed ($rsp).';
+        return 'Step ${i + 1} failed ($rsp).';
       }
     }
     return null;

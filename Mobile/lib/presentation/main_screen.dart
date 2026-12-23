@@ -38,7 +38,8 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   static const MethodChannel _shareChannel = MethodChannel('com.propc.remote/share');
   bool _isLocked = false;
   bool _authenticating = false;
-  Map<String, String>? _pendingShare;
+  final List<Map<String, String>> _pendingShares = [];
+  final List<Map<String, String>> _failedShares = [];
   bool _deliveringShare = false;
   bool _shownWaitNoticeForShare = false;
 
@@ -57,10 +58,11 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
   Future<void> _checkPendingAndroidShare() async {
     try {
-      if (_pendingShare == null) {
+      // M28: drain all queued native share payloads in FIFO order without blocking on existing items.
+      for (var i = 0; i < 64; i++) {
         final raw = await _shareChannel.invokeMapMethod<String, String>('consumePendingShare');
-        if (!mounted || raw == null) return;
-        _pendingShare = raw;
+        if (!mounted || raw == null) break;
+        _pendingShares.add(raw);
         _shownWaitNoticeForShare = false;
       }
       await _deliverPendingShareIfReady();
@@ -70,43 +72,77 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   }
 
   Future<void> _deliverPendingShareIfReady() async {
-    if (!mounted || _pendingShare == null || _deliveringShare || _isLocked) return;
+    if (!mounted || _pendingShares.isEmpty || _deliveringShare || _isLocked) return;
     final net = ref.read(networkServiceProvider);
     if (!net.isConnected) {
       if (!_shownWaitNoticeForShare) {
         _shownWaitNoticeForShare = true;
+        final count = _pendingShares.length;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Connect to your PC to deliver shared item')),
+          SnackBar(
+            content: Text(
+              count == 1
+                  ? 'Connect to your PC to deliver shared item'
+                  : 'Connect to your PC to deliver $count shared items',
+            ),
+          ),
         );
       }
       return;
     }
 
     _deliveringShare = true;
-    final raw = _pendingShare!;
-    _pendingShare = null;
-    _shownWaitNoticeForShare = false;
-
     try {
-      final kind = raw['type'];
-      if (kind == 'text') {
-        final text = (raw['text'] ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
-        if (text.isNotEmpty) {
-          final rsp = await ref.read(networkServiceProvider.notifier).sendQuery('SET:CLIPBOARD:$text');
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(rsp == 'OK' ? 'Shared text sent to PC clipboard' : 'Clipboard send failed')),
-            );
+      while (mounted && _pendingShares.isNotEmpty && !_isLocked) {
+        if (!ref.read(networkServiceProvider).isConnected) break;
+        final raw = _pendingShares.first;
+        final kind = raw['type'];
+        bool delivered = false;
+
+        try {
+          if (kind == 'text') {
+            // M29: preserve newlines, indentation, and whitespace verbatim.
+            final text = raw['text'] ?? '';
+            if (text.isEmpty) {
+              delivered = true;
+            } else {
+              final rsp = await ref
+                  .read(networkServiceProvider.notifier)
+                  .sendQuery('SET:CLIPBOARD:$text');
+              delivered = rsp == 'OK';
+              if (mounted && delivered) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Shared text sent to PC clipboard')),
+                );
+              }
+            }
+          } else if (kind == 'file') {
+            final uri = raw['uri'] ?? '';
+            final fileName = raw['fileName'] ?? 'shared_file';
+            if (uri.isEmpty) {
+              delivered = true;
+            } else {
+              final filesVm = ref.read(filesViewModelProvider.notifier);
+              ref.read(mainTabProvider.notifier).setTab(3);
+              filesVm.setTab(FilesTab.transfers);
+              delivered = await filesVm.uploadLocalFileToPc(uri, fileName);
+            }
+          } else {
+            delivered = true;
           }
+        } catch (_) {
+          delivered = false;
         }
-      } else if (kind == 'file') {
-        final uri = raw['uri'] ?? '';
-        final fileName = raw['fileName'] ?? 'shared_file';
-        if (uri.isNotEmpty) {
-          final filesVm = ref.read(filesViewModelProvider.notifier);
-          ref.read(mainTabProvider.notifier).setTab(3);
-          filesVm.setTab(FilesTab.transfers);
-          await filesVm.uploadLocalFileToPc(uri, fileName);
+
+        if (delivered) {
+          _pendingShares.removeAt(0);
+          _shownWaitNoticeForShare = false;
+        } else {
+          // M30: retain failed item in _failedShares with explicit Retry and Discard actions.
+          _failedShares.add(_pendingShares.removeAt(0));
+          if (mounted) {
+            setState(() {});
+          }
         }
       }
     } finally {
@@ -223,9 +259,54 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     }
 
     return Scaffold(
-      body: IndexedStack(
-        index: currentIndex,
-        children: _screens,
+      body: Column(
+        children: [
+          if (_failedShares.isNotEmpty)
+            Material(
+              color: p.error.withValues(alpha: 0.14),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline_rounded, color: p.error, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _failedShares.length == 1
+                              ? 'Failed share: ${_failedShares.first['fileName'] ?? 'shared text'}'
+                              : '${_failedShares.length} shared items failed to deliver',
+                          style: TextStyle(color: p.textPrimary, fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final batch = List<Map<String, String>>.from(_failedShares);
+                          setState(() => _failedShares.clear());
+                          _pendingShares.insertAll(0, batch);
+                          unawaited(_deliverPendingShareIfReady());
+                        },
+                        child: const Text('Retry', style: TextStyle(fontSize: 12)),
+                      ),
+                      TextButton(
+                        onPressed: () => setState(() => _failedShares.clear()),
+                        child: Text('Discard', style: TextStyle(fontSize: 12, color: p.textMuted)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: currentIndex,
+              children: _screens,
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: p.surface,

@@ -66,10 +66,10 @@ See [docs/PROTOCOL_V3.md](docs/PROTOCOL_V3.md) and [docs/PROTOCOL_V2.md](docs/PR
 - **Headless CLI (`propcremote-cli`)**: Run `serve --safe-mode --user-files-only`, inspect `sysinfo`, generate `pin` / `qr --json`, and manage `devices` / `revoke` from any terminal.
 
 ### Mobile Companion (`Mobile/`)
-- **60 Hz Trackpad & Keyboard**: Smooth 1-finger delta coalescing, 2-finger scroll & right-click, Drag Lock, sticky `Ctrl`/`Alt`/`Shift`/`Win` modifier chords, F1–F12 keys, and phone clipboard paste.
-- **Presentation Mode & Custom Macro Deck**: Slide navigation / blackout deck inside the touchpad workspace plus customizable multi-key shortcut tiles (`CustomMacro`).
-- **System Controls & Live Preview**: Quick power/lock actions (gated by biometric + confirmation dialog), audio/brightness sliders, running window/app manager, and interactive PC screenshot viewer.
-- **Files, Share-to-PC & Wake-on-LAN**: Browse Windows drives, download into Android Downloads, upload via `file_picker` or Android **Share-to-PC** system share sheet, manage chunked transfers, and wake saved PCs over LAN.
+- **60 Hz Trackpad & Keyboard**: Smooth 1-finger delta coalescing, 2-finger scroll & right-click, Drag Lock, optional instant tap-to-click, sticky `Ctrl`/`Alt`/`Shift`/`Win` modifier chords, F1–F12 keys, composed text input (sent on Submit/Send), and phone clipboard paste.
+- **Presentation Mode & Custom Macro Deck**: Slide navigation / blackout deck inside the touchpad workspace with persistent stopwatch timer plus validated, confirmation-aware multi-key shortcut tiles (`CustomMacro`).
+- **System Controls & Screen Snapshot**: Quick power/lock actions (gated consistently by confirmation dialog & biometrics), audio/brightness sliders, running window/app manager, Wi-Fi disconnect warning, and on-demand refreshable PC screen snapshot viewer.
+- **Files, Share-to-PC & Wake-on-LAN**: Browse Windows drives (current-folder filtering), download into Android Downloads with SHA-256 verification status, upload immediately via `file_picker` or Android **Share-to-PC** (`SEND` and `SEND_MULTIPLE`, queued FIFO without blocking dialogs), manage resumable transfers bound to the original PC & folder, and wake saved PCs over LAN.
 
 ---
 

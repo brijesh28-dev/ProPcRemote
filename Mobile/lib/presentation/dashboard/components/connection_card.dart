@@ -127,9 +127,12 @@ class ConnectionCard extends ConsumerWidget {
     final displayIp = netState.connectedIp;
     final safeMode = netState.telemetry?.safeMode ?? false;
 
+    final protoLabel = netState.protocolVersion;
     final statusColor = isConnected ? p.success : (isDiscovering ? p.secondary : p.textMuted);
     final statusText = isConnected
-        ? (safeMode ? 'Encrypted v3 · Safe Mode' : 'Encrypted Bridge v3')
+        ? (protoLabel != null
+            ? (safeMode ? 'Encrypted $protoLabel · Safe Mode' : 'Encrypted Bridge $protoLabel')
+            : (safeMode ? 'Encrypted · Safe Mode' : 'Encrypted Bridge'))
         : (netState.statusMessage ?? (isDiscovering ? 'Searching LAN…' : 'Offline'));
 
     return Padding(
@@ -295,7 +298,16 @@ class ConnectionCard extends ConsumerWidget {
                           label: Text(pc.name, style: TextStyle(fontSize: 12, color: p.textPrimary)),
                           backgroundColor: p.surfaceInset,
                           side: BorderSide.none,
-                          onPressed: () => network.switchSavedPc(pc.pcIdPubB64),
+                          onPressed: () async {
+                            final ok = await network.switchSavedPc(pc.pcIdPubB64);
+                            if (!ok && context.mounted) {
+                              final msg = ref.read(networkServiceProvider).statusMessage ??
+                                  'Could not switch to ${pc.name} — scan QR or enter PIN to re-pair.';
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg)),
+                              );
+                            }
+                          },
                         ),
                       ),
                       if (!isConnected && (pc.macAddress?.isNotEmpty ?? false))

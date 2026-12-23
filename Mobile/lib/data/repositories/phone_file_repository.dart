@@ -156,6 +156,20 @@ class PhoneFileRepository {
     return base;
   }
 
+  /// Creates a unique per-transfer staging path so simultaneous downloads of the same
+  /// basename never collide on the same `.propc.part` file.
+  Future<File> reserveStagingFile(Directory dir, String fileName, String transferId) async {
+    final safeName = sanitizeFileName(fileName);
+    final safeId = transferId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    var candidate = File('${dir.path}/$safeName.$safeId.propc.part');
+    if (!await candidate.exists()) return candidate;
+    for (int i = 1; i < 1000; i++) {
+      candidate = File('${dir.path}/$safeName.$safeId.$i.propc.part');
+      if (!await candidate.exists()) return candidate;
+    }
+    return candidate;
+  }
+
   /// Exports a verified staged file into the OS public Downloads folder when
   /// supported, returning the final usable path and user-facing display path.
   /// Falls back to [stagedFile.path] if export is unavailable or fails.
@@ -218,17 +232,28 @@ class PhoneFileRepository {
     return files;
   }
 
-  Future<void> deleteFiles(Iterable<String> paths) async {
+  /// Deletes the requested phone paths and returns any paths that failed to delete.
+  Future<List<String>> deleteFiles(Iterable<String> paths) async {
+    final failed = <String>[];
     for (final p in paths) {
       try {
         if (isContentUri(p) && _publicDownloadsPort != null) {
-          await _publicDownloadsPort.delete(p);
+          final ok = await _publicDownloadsPort.delete(p);
+          if (!ok) failed.add(p);
         } else {
           final f = File(p);
-          if (await f.exists()) await f.delete();
+          if (await f.exists()) {
+            await f.delete();
+            if (await f.exists()) failed.add(p);
+          } else {
+            failed.add(p);
+          }
         }
-      } catch (_) {}
+      } catch (_) {
+        failed.add(p);
+      }
     }
+    return failed;
   }
 
   Future<bool> fileExists(String path) async {

@@ -87,10 +87,16 @@ class CategoryDetailScreen extends ConsumerWidget {
                 isConnected: state.isConnected,
                 selectedDisplay: state.selectedDisplay,
                 availableDisplays: state.availableDisplays,
+                displaysError: state.displaysError,
                 onBrightnessChangeStart: (_) => vm.beginBrightnessDrag(),
                 onBrightnessChanged: vm.setBrightness,
                 onBrightnessChangeEnd: vm.commitBrightness,
-                onDisplayChanged: vm.selectDisplay,
+                onDisplayChanged: (id) async {
+                  final err = await vm.selectDisplay(id);
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  }
+                },
                 onRefreshDisplays: vm.refreshDisplays,
                 onTurnOffDisplay: vm.turnOffDisplay,
               ),
@@ -105,10 +111,57 @@ class CategoryDetailScreen extends ConsumerWidget {
               TogglesSection(
                 nightLight: state.nightLight,
                 powerMode: state.powerMode,
-                onToggleBluetooth: vm.toggleBluetooth,
-                onToggleWifi: vm.toggleWifi,
-                onToggleNightLight: vm.toggleNightLight,
-                onPowerModeChanged: vm.setPowerMode,
+                onToggleBluetooth: () async {
+                  final err = await vm.toggleBluetooth();
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  }
+                },
+                onToggleWifi: () async {
+                  // M40: explicit disconnect warning before toggling Wi-Fi.
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: p.surface,
+                      title: Text('Toggle PC Wi-Fi?', style: TextStyle(color: p.textPrimary)),
+                      content: Text(
+                        'Turning off Wi-Fi on your PC may immediately disconnect this remote session.',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.error,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: const Text('Toggle Wi-Fi'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
+                  final err = await vm.toggleWifi();
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  }
+                },
+                onToggleNightLight: () async {
+                  final err = await vm.toggleNightLight();
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  }
+                },
+                onPowerModeChanged: (mode) async {
+                  final err = await vm.setPowerMode(mode);
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  }
+                },
               ),
               const SizedBox(height: 24),
             ] else if (category.id == 'capture') ...[

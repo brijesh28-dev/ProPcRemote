@@ -421,8 +421,8 @@ void main() {
     expect(updatedCtrl.availableDisplays.length, 2);
     expect(updatedCtrl.runningProcesses.first.name, 'code');
 
-    ctrlVm.selectDisplay(r'\\.\DISPLAY2');
-    expect(fakeNet.sentPayloads, contains(r'SET:DISPLAY:\\.\DISPLAY2'));
+    await ctrlVm.selectDisplay(r'\\.\DISPLAY2');
+    expect(fakeNet.sentPayloads, contains(r'QUERY:SET:DISPLAY:\\.\DISPLAY2'));
   });
 
   test('FilesViewModel resumes partial .propc.part download without re-fetching completed chunks', () async {

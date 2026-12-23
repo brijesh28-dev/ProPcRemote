@@ -125,7 +125,7 @@ class DashboardViewModel extends Notifier<DashboardState> {
         pcName: 'Windows PC',
         isConnected: false,
         connectionType: 'LAN',
-        connectionQuality: 'Encrypted v3',
+        connectionQuality: 'Offline',
         latencyMs: 0,
         cpuUsage: 0,
         ramUsage: 0,
@@ -147,9 +147,13 @@ class DashboardViewModel extends Notifier<DashboardState> {
 
   DashboardState _mapState(DashboardState prev, NetworkState next) {
     final t = next.telemetry;
+    final qualityLabel = next.isConnected
+        ? (next.protocolVersion != null ? 'Encrypted ${next.protocolVersion}' : 'Encrypted')
+        : 'Offline';
     if (t == null) {
       return prev.copyWith(
         isConnected: next.isConnected,
+        connectionQuality: qualityLabel,
         pcName: next.connectedHost ?? prev.pcName,
         latencyMs: next.latencyMs,
         brightnessSupported: false,
@@ -196,6 +200,7 @@ class DashboardViewModel extends Notifier<DashboardState> {
 
     return prev.copyWith(
       isConnected: next.isConnected,
+      connectionQuality: qualityLabel,
       pcName: t.hostname.isNotEmpty ? t.hostname : (next.connectedHost ?? prev.pcName),
       latencyMs: next.latencyMs,
       cpuUsage: t.cpuPercent / 100.0,

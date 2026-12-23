@@ -270,8 +270,9 @@ class SecuritySettingsScreen extends ConsumerWidget {
               SettingsRow(
                 icon: Icons.verified_user_outlined,
                 iconColor: p.success,
-                title: 'Protocol v2 Auth Enforced',
-                description: 'X25519 key exchange + AES-256-GCM transport is always required',
+                title: 'Encrypted Session Enforced',
+                description:
+                    'X25519 key exchange + AES-256-GCM transport is always required${ref.watch(networkServiceProvider.select((s) => s.protocolVersion)) != null ? " (active: ${ref.watch(networkServiceProvider.select((s) => s.protocolVersion))})" : ""}',
                 trailing: Text(
                   'Active',
                   style: TextStyle(
@@ -375,6 +376,13 @@ class TouchpadSettingsScreen extends ConsumerWidget {
                 description: 'Invert vertical two-finger scroll direction',
                 value: state.naturalScrolling,
                 onChanged: vm.toggleNaturalScrolling,
+              ),
+              SettingsRow.toggle(
+                icon: Icons.flash_on_outlined,
+                title: 'Instant Tap-to-Click',
+                description: 'Fire single tap immediately (disables double-tap gesture to remove 210 ms delay)',
+                value: state.fastTapClick,
+                onChanged: vm.toggleFastTapClick,
               ),
               SettingsRow.toggle(
                 icon: Icons.vibration_rounded,
@@ -579,7 +587,7 @@ class AdvancedSettingsScreen extends ConsumerWidget {
                       style: TextStyle(color: p.textPrimary),
                     ),
                     content: Text(
-                      'You will need to scan the QR code or enter a fresh PIN to pair with your PC again.',
+                      'This disconnects and wipes your trusted PC keys, pair tokens, and saved PIN. Your theme, macros, favorites, and settings will be preserved.',
                       style: TextStyle(color: p.textSecondary, fontSize: 13),
                     ),
                     actions: [
@@ -596,18 +604,17 @@ class AdvancedSettingsScreen extends ConsumerWidget {
                           foregroundColor: Colors.white,
                         ),
                         onPressed: () => Navigator.of(ctx).pop(true),
-                        child: const Text('Reset All'),
+                        child: const Text('Reset Pairing'),
                       ),
                     ],
                   ),
                 );
                 if (ok == true) {
                   await ref.read(networkServiceProvider.notifier).resetAll();
-                  ref.read(settingsViewModelProvider.notifier).resetDefaults();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('All pairing credentials cleared.'),
+                        content: Text('Pairing credentials and keys cleared. Preferences kept.'),
                       ),
                     );
                   }

@@ -70,6 +70,10 @@ void main() {
           body: PresentationPanel(
             onSendRaw: sent.add,
             onPointerMove: (_, _) {},
+            elapsedSeconds: 0,
+            isRunning: false,
+            onToggleTimer: () {},
+            onResetTimer: () {},
             hapticFeedback: false,
           ),
         ),

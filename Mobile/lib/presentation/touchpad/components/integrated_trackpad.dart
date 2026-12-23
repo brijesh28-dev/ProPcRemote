@@ -19,6 +19,7 @@ class IntegratedTrackpad extends StatefulWidget {
   final bool isDragLocked;
   final VoidCallback onToggleDragLock;
   final bool scrollMode;
+  final bool fastTapClick;
   final bool hapticFeedback;
   final bool showCursorHint;
 
@@ -39,6 +40,7 @@ class IntegratedTrackpad extends StatefulWidget {
     required this.isDragLocked,
     required this.onToggleDragLock,
     this.scrollMode = false,
+    this.fastTapClick = false,
     this.hapticFeedback = true,
     this.showCursorHint = true,
   });
@@ -51,6 +53,7 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
   final Map<int, Offset> _activePointers = <int, Offset>{};
   bool _isTouching = false;
   bool _movedSignificantly = false;
+  bool _inMultiTouchGesture = false;
   double _totalPointerTravel = 0.0;
   int _maxPointersInGesture = 0;
   Timer? _pendingSingleTapTimer;
@@ -108,8 +111,12 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                     if (_activePointers.length > _maxPointersInGesture) {
                       _maxPointersInGesture = _activePointers.length;
                     }
+                    if (_activePointers.length >= 2) {
+                      _inMultiTouchGesture = true;
+                    }
                     if (wasIdle) {
                       _movedSignificantly = false;
+                      _inMultiTouchGesture = false;
                       _totalPointerTravel = 0.0;
                       widget.onPointerStart?.call();
                     }
@@ -131,6 +138,9 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                       if (event.pointer == _activePointers.keys.first && delta.dy.abs() > 0.25) {
                         widget.onTwoFingerScroll(delta.dy);
                       }
+                    } else if (_inMultiTouchGesture) {
+                      // M32: keep the gesture classified as multi-touch until all fingers lift.
+                      return;
                     } else if (widget.scrollMode) {
                       if (delta.dy.abs() > 0.25) {
                         widget.onTwoFingerScroll(delta.dy);
@@ -149,6 +159,13 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                           _lastSingleTapPosition = null;
                           _hapticClick();
                           widget.onTwoFingerTap();
+                        } else if (widget.fastTapClick) {
+                          // M49: optional instant single-tap with zero double-tap delay.
+                          _pendingSingleTapTimer?.cancel();
+                          _pendingSingleTapTimer = null;
+                          _lastSingleTapPosition = null;
+                          _hapticClick();
+                          widget.onTap();
                         } else if (_pendingSingleTapTimer != null &&
                             _lastSingleTapPosition != null &&
                             (event.localPosition - _lastSingleTapPosition!).distance <= 28.0) {
@@ -172,6 +189,7 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                       }
                       _maxPointersInGesture = 0;
                       _movedSignificantly = false;
+                      _inMultiTouchGesture = false;
                       _totalPointerTravel = 0.0;
                       widget.onPointerEnd?.call();
                       setState(() => _isTouching = false);
@@ -182,6 +200,7 @@ class _IntegratedTrackpadState extends State<IntegratedTrackpad> {
                     if (_activePointers.isEmpty) {
                       _maxPointersInGesture = 0;
                       _movedSignificantly = false;
+                      _inMultiTouchGesture = false;
                       _totalPointerTravel = 0.0;
                       widget.onPointerEnd?.call();
                       setState(() => _isTouching = false);

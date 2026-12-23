@@ -53,11 +53,17 @@ class RemoteFileEntry {
     this.isFavorite = false,
   });
 
-  RemoteFileEntry copyWith({String? name, String? path, String? displayPath, bool? isFavorite}) {
+  RemoteFileEntry copyWith({
+    String? name,
+    FileType? type,
+    String? path,
+    String? displayPath,
+    bool? isFavorite,
+  }) {
     return RemoteFileEntry(
       id: path ?? id,
       name: name ?? this.name,
-      type: type,
+      type: type ?? this.type,
       size: size,
       sizeBytes: sizeBytes,
       modified: modified,
@@ -94,6 +100,8 @@ class FileTransferItem {
   final TransferState state;
   final bool checksumVerified;
   final String? sourcePath;
+  final String? destPath;
+  final String? pcId;
   final String? expectedSha256;
   final String? offerId;
   final String? savedPath;
@@ -115,6 +123,8 @@ class FileTransferItem {
     this.state = TransferState.queued,
     this.checksumVerified = false,
     this.sourcePath,
+    this.destPath,
+    this.pcId,
     this.expectedSha256,
     this.offerId,
     this.savedPath,
@@ -131,6 +141,8 @@ class FileTransferItem {
         'totalBytes': totalBytes,
         'progress': progress,
         'sourcePath': sourcePath,
+        'destPath': destPath,
+        'pcId': pcId,
         'expectedSha256': expectedSha256,
         'offerId': offerId,
         'partialPath': partialPath,
@@ -156,6 +168,8 @@ class FileTransferItem {
           ? TransferState.failed
           : parsedState,
       sourcePath: json['sourcePath'] as String?,
+      destPath: json['destPath'] as String?,
+      pcId: json['pcId'] as String?,
       expectedSha256: json['expectedSha256'] as String?,
       offerId: json['offerId'] as String?,
       partialPath: json['partialPath'] as String?,
@@ -173,6 +187,8 @@ class FileTransferItem {
     String? peakSpeed,
     TransferState? state,
     bool? checksumVerified,
+    String? destPath,
+    String? pcId,
     String? savedPath,
     String? savedDisplayPath,
     String? partialPath,
@@ -194,6 +210,8 @@ class FileTransferItem {
       state: state ?? this.state,
       checksumVerified: checksumVerified ?? this.checksumVerified,
       sourcePath: sourcePath,
+      destPath: destPath ?? this.destPath,
+      pcId: pcId ?? this.pcId,
       expectedSha256: expectedSha256,
       offerId: offerId,
       savedPath: savedPath ?? this.savedPath,
@@ -224,6 +242,8 @@ class FilesState {
   final List<RemoteFileEntry> recentFiles;
   final Set<String> favoritePaths;
   final List<FileTransferItem> transfers;
+  final String? directoryError;
+  final String? phoneError;
 
   const FilesState({
     required this.currentTab,
@@ -244,6 +264,8 @@ class FilesState {
     this.recentFiles = const [],
     this.favoritePaths = const {},
     required this.transfers,
+    this.directoryError,
+    this.phoneError,
   });
 
   List<RemoteFileEntry> get filteredFiles {
@@ -344,11 +366,16 @@ class FilesState {
     List<DriveVolume>? drives,
     List<PcQuickFolder>? quickFolders,
     String? pcInboxPath,
+    bool clearPcInboxPath = false,
     List<RemoteFileEntry>? currentFolderFiles,
     List<RemoteFileEntry>? phoneFiles,
     List<RemoteFileEntry>? recentFiles,
     Set<String>? favoritePaths,
     List<FileTransferItem>? transfers,
+    String? directoryError,
+    bool clearDirectoryError = false,
+    String? phoneError,
+    bool clearPhoneError = false,
   }) {
     return FilesState(
       currentTab: currentTab ?? this.currentTab,
@@ -363,12 +390,14 @@ class FilesState {
       breadcrumbs: breadcrumbs ?? this.breadcrumbs,
       drives: drives ?? this.drives,
       quickFolders: quickFolders ?? this.quickFolders,
-      pcInboxPath: pcInboxPath ?? this.pcInboxPath,
+      pcInboxPath: clearPcInboxPath ? null : (pcInboxPath ?? this.pcInboxPath),
       currentFolderFiles: currentFolderFiles ?? this.currentFolderFiles,
       phoneFiles: phoneFiles ?? this.phoneFiles,
       recentFiles: recentFiles ?? this.recentFiles,
       favoritePaths: favoritePaths ?? this.favoritePaths,
       transfers: transfers ?? this.transfers,
+      directoryError: clearDirectoryError ? null : (directoryError ?? this.directoryError),
+      phoneError: clearPhoneError ? null : (phoneError ?? this.phoneError),
     );
   }
 }
@@ -395,6 +424,23 @@ class FilesViewModel extends Notifier<FilesState> {
   StreamSubscription<IncomingFileOffer>? _offerSub;
   StreamSubscription<String>? _cancelOfferSub;
   List<String> _lastPcBreadcrumbs = const ['PC'];
+  int _transferSeq = 0;
+  int _dirRequestToken = 0;
+  String? _lastConnectedPcId;
+
+  String? _currentPcIdentity([NetworkState? net]) {
+    final s = net ?? ref.read<NetworkState>(networkServiceProvider);
+    final pub = s.trustedPcPubB64;
+    if (pub != null && pub.isNotEmpty) return pub;
+    final host = s.connectedHost;
+    if (host != null && host.isNotEmpty) return host;
+    return s.connectedIp;
+  }
+
+  String _nextTransferId(String prefix) {
+    final ms = ref.read(clockProvider).now().millisecondsSinceEpoch;
+    return '${prefix}_${ms}_${++_transferSeq}';
+  }
 
   PcFileRepository get _pcRepo => PcFileRepository(
         sendQuery: ref.read(networkServiceProvider.notifier).sendQuery,
@@ -431,15 +477,57 @@ class FilesViewModel extends Notifier<FilesState> {
       unawaited(_cancelOfferSub?.cancel());
     });
 
+    ref.listen(settingsViewModelProvider.select((s) => s.autoResumeTransfers), (prev, next) {
+      if (prev == true && !next) {
+        _persistResumableTransfers();
+      }
+    });
+
     ref.listen(networkServiceProvider, (prev, next) {
       final connectionChanged = prev?.isConnected != next.isConnected;
-      if (connectionChanged || prev?.connectedHost != next.connectedHost) {
+      final nextPcId = next.isConnected ? _currentPcIdentity(next) : null;
+      final switchedPc = next.isConnected &&
+          _lastConnectedPcId != null &&
+          nextPcId != null &&
+          nextPcId != _lastConnectedPcId;
+
+      if (switchedPc) {
+        // M03: clear PC-specific state immediately when switching hosts.
+        _dirRequestToken++;
+        _lastPcBreadcrumbs = const ['PC'];
         state = state.copyWith(
-          isConnected: next.isConnected,
+          isConnected: true,
           connectedHost: next.connectedHost ?? 'Windows PC',
+          breadcrumbs: const ['PC'],
+          currentFolderFiles: const [],
+          drives: const [],
+          quickFolders: const [],
+          recentFiles: const [],
+          clearPcInboxPath: true,
+          clearDirectoryError: true,
+          isLoadingFolder: false,
+          isMultiSelect: false,
+          selectedFileIds: const {},
         );
+      } else if (connectionChanged || prev?.connectedHost != next.connectedHost) {
+        if (!next.isConnected) {
+          _dirRequestToken++;
+          state = state.copyWith(
+            isConnected: false,
+            connectedHost: next.connectedHost ?? 'Windows PC',
+            isLoadingFolder: false,
+            isMultiSelect: false,
+            selectedFileIds: const {},
+          );
+        } else {
+          state = state.copyWith(
+            isConnected: next.isConnected,
+            connectedHost: next.connectedHost ?? 'Windows PC',
+          );
+        }
       }
-      if (next.isConnected && connectionChanged) {
+      if (next.isConnected && (connectionChanged || switchedPc)) {
+        _lastConnectedPcId = nextPcId;
         unawaited(_loadPcQuickAndInbox());
         if (ref.read(settingsViewModelProvider).autoResumeTransfers) {
           unawaited(_autoResumeInterruptedTransfers());
@@ -461,8 +549,13 @@ class FilesViewModel extends Notifier<FilesState> {
 
     final prefs = ref.read(sharedPreferencesProvider);
     final favs = prefs.getStringList(_favPrefKey)?.toSet() ?? <String>{};
-    final restoredTransfers = _readPersistedTransfers(prefs);
+    final autoResume = ref.read(settingsViewModelProvider).autoResumeTransfers;
+    final restoredTransfers = autoResume ? _readPersistedTransfers(prefs) : const <FileTransferItem>[];
+    if (!autoResume) {
+      unawaited(prefs.remove(_resumablePrefKey));
+    }
     final netState = ref.read(networkServiceProvider);
+    _lastConnectedPcId = netState.isConnected ? _currentPcIdentity(netState) : null;
     final initialDrives = netState.telemetry?.drives
             .map((d) => DriveVolume(
                   d.letter,
@@ -531,11 +624,13 @@ class FilesViewModel extends Notifier<FilesState> {
   }
 
   Future<void> _autoResumeInterruptedTransfers() async {
+    final activePcId = _currentPcIdentity();
     final interrupted = state.transfers
         .where((t) =>
             t.state == TransferState.failed &&
             t.sourcePath != null &&
-            (t.partialPath != null || t.isUpload))
+            (t.partialPath != null || t.isUpload) &&
+            (t.pcId == null || t.pcId == activePcId))
         .toList(growable: false);
     for (final item in interrupted) {
       if (!ref.mounted || !state.isConnected) break;
@@ -650,10 +745,13 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void navigateToBreadcrumb(int index) {
     if (index <= 0) {
+      _dirRequestToken++;
       _lastPcBreadcrumbs = const ['PC'];
       state = state.copyWith(
         breadcrumbs: const ['PC'],
         currentFolderFiles: const [],
+        clearDirectoryError: true,
+        isLoadingFolder: false,
         isMultiSelect: false,
         selectedFileIds: const {},
       );
@@ -663,6 +761,7 @@ class FilesViewModel extends Notifier<FilesState> {
     _lastPcBreadcrumbs = nextCrumbs;
     state = state.copyWith(
       breadcrumbs: nextCrumbs,
+      clearDirectoryError: true,
       isMultiSelect: false,
       selectedFileIds: const {},
     );
@@ -677,12 +776,13 @@ class FilesViewModel extends Notifier<FilesState> {
 
   Future<void> _loadPcDirectory(List<String> crumbs) async {
     if (crumbs.length <= 1) return;
+    final token = ++_dirRequestToken;
     final segments = crumbs.sublist(1);
     final pcPath = segments.length == 1 ? '${segments.first}\\' : segments.join('\\');
-    state = state.copyWith(isLoadingFolder: true);
+    state = state.copyWith(isLoadingFolder: true, clearDirectoryError: true);
 
     final res = await _pcRepo.listDirectory(pcPath, favoritePaths: state.favoritePaths);
-    if (!ref.mounted) return;
+    if (!ref.mounted || token != _dirRequestToken) return;
     if (res is RemoteSuccess<List<RemoteFileDto>>) {
       final entries = res.value
           .map((d) => RemoteFileEntry(
@@ -696,9 +796,18 @@ class FilesViewModel extends Notifier<FilesState> {
                 isFavorite: d.isFavorite,
               ))
           .toList(growable: false);
-      state = state.copyWith(currentFolderFiles: entries, isLoadingFolder: false);
+      state = state.copyWith(
+        currentFolderFiles: entries,
+        isLoadingFolder: false,
+        clearDirectoryError: true,
+      );
     } else {
-      state = state.copyWith(currentFolderFiles: const [], isLoadingFolder: false);
+      final code = res.failureOrNull?.wireCode ?? 'Directory unavailable';
+      state = state.copyWith(
+        currentFolderFiles: const [],
+        isLoadingFolder: false,
+        directoryError: code,
+      );
     }
   }
 
@@ -718,8 +827,11 @@ class FilesViewModel extends Notifier<FilesState> {
                 displayPath: d.displayPath,
               ))
           .toList(growable: false);
-      state = state.copyWith(phoneFiles: entries);
-    } catch (_) {}
+      state = state.copyWith(phoneFiles: entries, clearPhoneError: true);
+    } catch (e) {
+      if (!ref.mounted) return;
+      state = state.copyWith(phoneError: 'Failed to refresh phone Downloads: $e');
+    }
   }
 
   Future<bool> localFileExists(String path) => _phoneRepo.fileExists(path);
@@ -780,8 +892,26 @@ class FilesViewModel extends Notifier<FilesState> {
 
   Future<String?> deleteSelected() async {
     if (state.currentTab == FilesTab.phone) {
-      await _phoneRepo.deleteFiles(state.selectedFileIds);
+      final selectedSet = Set<String>.from(state.selectedFileIds);
+      final nameById = {for (final f in state.phoneFiles) f.id: f.name};
+      final failedPaths = await _phoneRepo.deleteFiles(selectedSet);
+      if (!ref.mounted) return null;
       cancelSelection();
+      if (failedPaths.isNotEmpty) {
+        final failedNames = failedPaths
+            .map((p) => nameById[p] ?? p.split(RegExp(r'[/\\]')).last)
+            .toList(growable: false);
+        final succeeded = selectedSet.difference(failedPaths.toSet());
+        if (succeeded.isNotEmpty) {
+          state = state.copyWith(
+            phoneFiles: state.phoneFiles
+                .where((f) => !succeeded.contains(f.id))
+                .toList(growable: false),
+          );
+        }
+        unawaited(_loadPhoneDownloads());
+        return 'Failed to delete: ${failedNames.join(', ')}';
+      }
       unawaited(_loadPhoneDownloads());
       return null;
     }
@@ -827,10 +957,26 @@ class FilesViewModel extends Notifier<FilesState> {
 
     final res = await _pcRepo.renameFile(f.path, newPath);
     if (res is RemoteSuccess<void> && ref.mounted) {
+      final nextType = f.type == FileType.folder ? FileType.folder : inferFileType(cleanName);
+      var nextFavs = state.favoritePaths;
+      if (state.favoritePaths.contains(f.path) || state.favoritePaths.contains(f.id)) {
+        nextFavs = Set<String>.from(state.favoritePaths)
+          ..remove(f.path)
+          ..remove(f.id)
+          ..add(newPath);
+        unawaited(ref.read(sharedPreferencesProvider).setStringList(_favPrefKey, nextFavs.toList()));
+      }
       final updated = state.currentFolderFiles
-          .map((file) => file.id == id ? file.copyWith(name: cleanName, path: newPath) : file)
+          .map((file) => file.id == id
+              ? file.copyWith(
+                  name: cleanName,
+                  type: nextType,
+                  path: newPath,
+                  isFavorite: nextFavs.contains(newPath),
+                )
+              : file)
           .toList(growable: false);
-      state = state.copyWith(currentFolderFiles: updated);
+      state = state.copyWith(currentFolderFiles: updated, favoritePaths: nextFavs);
       return true;
     }
     return false;
@@ -944,13 +1090,15 @@ class FilesViewModel extends Notifier<FilesState> {
   }
 
   void clearCompletedTransfers() {
+    // M07: preserve failed jobs so users can still retry them.
     final remaining = state.transfers
         .where((t) =>
             t.state == TransferState.transferring ||
             t.state == TransferState.queued ||
             t.state == TransferState.verifying ||
             t.state == TransferState.awaitingApproval ||
-            t.state == TransferState.paused)
+            t.state == TransferState.paused ||
+            t.state == TransferState.failed)
         .toList(growable: false);
     state = state.copyWith(transfers: remaining);
     _persistResumableTransfers();
@@ -959,11 +1107,21 @@ class FilesViewModel extends Notifier<FilesState> {
   Future<void> retryTransfer(String id) async {
     final target = state.transfers.where((t) => t.id == id).firstOrNull;
     if (target == null || target.sourcePath == null) return;
+    final activePcId = _currentPcIdentity();
+    if (target.pcId != null && activePcId != null && target.pcId != activePcId) {
+      _updateTransfer(
+        id,
+        errorMessage: 'Original PC not connected — reconnect to retry',
+      );
+      return;
+    }
     if (target.isUpload) {
       await uploadLocalFileToPc(
         target.sourcePath!,
         target.fileName,
         transferIdOverride: target.id,
+        destPathOverride: target.destPath,
+        pcIdOverride: target.pcId,
       );
     } else {
       await downloadPcFile(
@@ -980,6 +1138,7 @@ class FilesViewModel extends Notifier<FilesState> {
         expectedSha256: target.expectedSha256,
         offerId: target.offerId,
         resumePartialPath: target.partialPath,
+        pcIdOverride: target.pcId,
       );
     }
   }
@@ -1031,7 +1190,7 @@ class FilesViewModel extends Notifier<FilesState> {
       resolvedSpeed = FilesState.formatSpeed(bytesPerSec);
     }
 
-    if (nextState == null && (progress == null || progress < 1.0)) {
+    if (nextState == null && (progress == null || progress < 1.0) && partialPath == null) {
       final nowMs = ref.read(clockProvider).now().millisecondsSinceEpoch;
       final lastMs = _lastProgressEmitMs[id] ?? 0;
       if (nowMs - lastMs < 100 && bytesPerSec != 0) {
@@ -1055,7 +1214,7 @@ class FilesViewModel extends Notifier<FilesState> {
       savedDisplayPath: savedDisplayPath,
       errorMessage: errorMessage,
     );
-    if (nextState != null) _persistResumableTransfers();
+    if (nextState != null || partialPath != null) _persistResumableTransfers();
   }
 
   Future<String?> downloadPcFile(
@@ -1064,9 +1223,10 @@ class FilesViewModel extends Notifier<FilesState> {
     String? expectedSha256,
     String? offerId,
     String? resumePartialPath,
+    String? pcIdOverride,
   }) async {
-    final id = transferIdOverride ??
-        'dl_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
+    final id = transferIdOverride ?? _nextTransferId('dl');
+    final pcId = pcIdOverride ?? _currentPcIdentity();
     final existingIdx = state.transfers.indexWhere((t) => t.id == id);
     if (existingIdx >= 0) {
       _updateTransfer(
@@ -1076,6 +1236,7 @@ class FilesViewModel extends Notifier<FilesState> {
         bytesPerSec: 0,
         state: TransferState.transferring,
         partialPath: resumePartialPath,
+        pcId: pcId,
         clearErrorMessage: true,
       );
     } else {
@@ -1090,6 +1251,7 @@ class FilesViewModel extends Notifier<FilesState> {
           speed: 'Starting…',
           state: TransferState.transferring,
           sourcePath: file.path,
+          pcId: pcId,
           expectedSha256: expectedSha256,
           offerId: offerId,
           partialPath: resumePartialPath,
@@ -1097,6 +1259,8 @@ class FilesViewModel extends Notifier<FilesState> {
         ...state.transfers,
       ]);
     }
+    // M06: persist the transfer immediately before moving any bytes.
+    _persistResumableTransfers();
 
     final net = ref.read(networkServiceProvider.notifier);
     final autoResume = ref.read(settingsViewModelProvider).autoResumeTransfers;
@@ -1148,34 +1312,23 @@ class FilesViewModel extends Notifier<FilesState> {
     Object localFileOrPath,
     String fileName, {
     String? transferIdOverride,
+    String? destPathOverride,
+    String? pcIdOverride,
   }) async {
     final localPath = PhoneFileRepository.resolvePath(localFileOrPath);
-    var targetDir = currentPcDirectoryPath ?? state.pcInboxPath;
-    if (targetDir == null || targetDir.isEmpty) {
-      final inboxRes = await _pcRepo.fetchInboxPath();
-      if (inboxRes is RemoteSuccess<String>) {
-        targetDir = inboxRes.value;
-        state = state.copyWith(pcInboxPath: targetDir);
-      }
-    }
-    if (targetDir == null || targetDir.isEmpty) return false;
-
-    final destPath = targetDir.endsWith('\\') ? '$targetDir$fileName' : '$targetDir\\$fileName';
-    var total = await _phoneRepo.fileLength(localPath);
-
-    final id = transferIdOverride ??
-        'ul_${ref.read(clockProvider).now().millisecondsSinceEpoch}';
+    final id = transferIdOverride ?? _nextTransferId('ul');
+    final pcId = pcIdOverride ?? _currentPcIdentity();
 
     final existingIdx = state.transfers.indexWhere((t) => t.id == id);
     if (existingIdx >= 0) {
       _updateTransfer(
         id,
-        totalBytes: total,
-        totalSize: formatBytes(total),
         progress: 0.0,
         speed: 'Starting…',
         bytesPerSec: 0,
         state: TransferState.transferring,
+        destPath: destPathOverride,
+        pcId: pcId,
         clearErrorMessage: true,
       );
     } else {
@@ -1184,28 +1337,72 @@ class FilesViewModel extends Notifier<FilesState> {
           id: id,
           fileName: fileName,
           isUpload: true,
-          totalSize: formatBytes(total),
-          totalBytes: total,
+          totalSize: '--',
+          totalBytes: 0,
           progress: 0.0,
           speed: 'Starting…',
           state: TransferState.transferring,
           sourcePath: localPath,
+          destPath: destPathOverride,
+          pcId: pcId,
         ),
         ...state.transfers,
       ]);
     }
+    // M06: persist immediately so an app kill doesn't lose the job.
+    _persistResumableTransfers();
 
-    final net = ref.read(networkServiceProvider.notifier);
+    // M21: resolve destination inside card lifecycle so missing inbox creates a visible failed card.
+    String destPath;
+    if (destPathOverride != null && destPathOverride.isNotEmpty) {
+      destPath = destPathOverride;
+    } else {
+      var targetDir = currentPcDirectoryPath ?? state.pcInboxPath;
+      if (targetDir == null || targetDir.isEmpty) {
+        try {
+          final inboxRes = await _pcRepo.fetchInboxPath();
+          if (inboxRes is RemoteSuccess<String>) {
+            targetDir = inboxRes.value;
+            if (ref.mounted) state = state.copyWith(pcInboxPath: targetDir);
+          }
+        } catch (_) {}
+      }
+      if (targetDir == null || targetDir.isEmpty) {
+        if (ref.mounted) {
+          _updateTransfer(
+            id,
+            bytesPerSec: 0,
+            errorMessage: 'PC inbox unavailable — reconnect and retry',
+            state: TransferState.failed,
+          );
+          _persistResumableTransfers();
+        }
+        return false;
+      }
+      destPath = targetDir.endsWith('\\') ? '$targetDir$fileName' : '$targetDir\\$fileName';
+    }
+    _updateTransfer(id, destPath: destPath);
+    _persistResumableTransfers();
+
+    // M22: read length and materialize inside a single protected block so missing files fail cleanly.
     final ({String path, Future<void> Function() cleanup}) materialized;
+    int total = 0;
     try {
+      total = await _phoneRepo.fileLength(localPath);
+      if (total > 0 && ref.mounted) {
+        _updateTransfer(id, totalBytes: total, totalSize: formatBytes(total));
+      }
       materialized = await _phoneRepo.materializeReadablePath(localPath);
     } catch (e) {
-      _updateTransfer(
-        id,
-        bytesPerSec: 0,
-        errorMessage: 'Unable to read file: $e',
-        state: TransferState.failed,
-      );
+      if (ref.mounted) {
+        _updateTransfer(
+          id,
+          bytesPerSec: 0,
+          errorMessage: 'Unable to read file: $e',
+          state: TransferState.failed,
+        );
+        _persistResumableTransfers();
+      }
       return false;
     }
 
@@ -1222,6 +1419,7 @@ class FilesViewModel extends Notifier<FilesState> {
         }
       }
 
+      final net = ref.read(networkServiceProvider.notifier);
       final ok = await _transferEngine.runUpload(
         transferId: id,
         localPath: materialized.path,
@@ -1304,6 +1502,8 @@ class FilesViewModel extends Notifier<FilesState> {
     String? peakSpeed,
     TransferState? state,
     bool? checksumVerified,
+    String? destPath,
+    String? pcId,
     String? savedPath,
     String? savedDisplayPath,
     String? partialPath,
@@ -1323,6 +1523,8 @@ class FilesViewModel extends Notifier<FilesState> {
                 peakSpeed: peakSpeed,
                 state: state,
                 checksumVerified: checksumVerified,
+                destPath: destPath,
+                pcId: pcId,
                 savedPath: savedPath,
                 savedDisplayPath: savedDisplayPath,
                 partialPath: partialPath,

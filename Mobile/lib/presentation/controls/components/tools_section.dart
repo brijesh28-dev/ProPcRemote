@@ -37,6 +37,13 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
     }
     final res = await ref.read(controlsViewModelProvider.notifier).getClipboard();
     if (!mounted) return;
+    // M36: distinguish timeout/null response from a genuinely empty clipboard.
+    if (res == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Timed out reading PC clipboard.')),
+      );
+      return;
+    }
     if (res.startsWith('ERROR:') || res.startsWith('BLOCKED:')) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Unable to read PC clipboard: $res')),
@@ -81,10 +88,34 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
       }
       return;
     }
-    final clipped = text.length > 65536 ? text.substring(0, 65536) : text;
-    final reply = await ref
-        .read(controlsViewModelProvider.notifier)
-        .sendClipboardToPc(clipped);
+    // M35: warn before clipping oversized text instead of truncating silently.
+    var payload = text;
+    if (text.length > 65536) {
+      if (!mounted) return;
+      final p = context.palette;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          title: Text('Clipboard Text Too Large', style: TextStyle(color: p.textPrimary, fontSize: 16)),
+          content: Text(
+            'Your clipboard contains ${text.length} characters, exceeding the 65,536-character limit. Send only the first 65,536 characters?',
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Send Truncated'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+      payload = text.substring(0, 65536);
+    }
+    final vm = ref.read(controlsViewModelProvider.notifier);
+    final reply = await vm.sendClipboardToPc(payload);
     if (!mounted) return;
     if (reply != 'OK') {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -98,9 +129,19 @@ class _ToolsSectionState extends ConsumerState<ToolsSection> {
       );
       return;
     }
-    ref.read(controlsViewModelProvider.notifier).sendRaw('CMD:Paste');
+    // M35: await paste acknowledgement before reporting success.
+    final pasteErr = await vm.pasteOnPc();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Copied to PC clipboard and pasted.')),
+      SnackBar(
+        content: Text(
+          pasteErr == null
+              ? (text.length > 65536
+                  ? 'First 65,536 chars copied and pasted on PC.'
+                  : 'Copied to PC clipboard and pasted.')
+              : 'Clipboard updated, but paste failed: $pasteErr',
+        ),
+      ),
     );
   }
 

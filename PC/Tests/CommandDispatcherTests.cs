@@ -177,5 +177,28 @@ namespace ProPcRemote.Tests
                 Assert.True(drives[0].TryGetProperty("label", out _));
             }
         }
+
+        [Fact]
+        public void ClientInputQueue_CoalescesMoves_AndPreservesDiscreteEventsAtCapacity()
+        {
+            var queue = new CommandDispatcher.ClientInputQueue(capacity: 8);
+            Assert.True(queue.TryEnqueue(null, "MOUSE:MOVE:10:5"));
+            Assert.True(queue.TryEnqueue(null, "MOUSE:MOVE:20:-2"));
+            Assert.True(queue.TryEnqueue(null, "MOUSE:LCLICK"));
+            for (int i = 0; i < 12; i++)
+            {
+                queue.TryEnqueue(null, $"MOUSE:MOVE:{i}:0");
+                if (i == 5) Assert.True(queue.TryEnqueue(null, "MOUSE:LUP"));
+            }
+
+            var drained = new List<string>();
+            while (queue.TryDequeue(out var item))
+                drained.Add(item.Line);
+
+            // Coalesced initial move, discrete LCLICK and LUP preserved.
+            Assert.Contains("MOUSE:MOVE:30:3", drained);
+            Assert.Contains("MOUSE:LCLICK", drained);
+            Assert.Contains("MOUSE:LUP", drained);
+        }
     }
 }

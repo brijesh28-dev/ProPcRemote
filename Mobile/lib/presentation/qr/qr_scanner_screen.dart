@@ -119,7 +119,7 @@ class _QRScannerScreenState extends ConsumerState<QRScannerScreen> {
               ),
               child: Text(
                 _hasScanned
-                    ? 'Verifying Protocol v2 identity & establishing session...'
+                    ? 'Verifying PC identity & establishing encrypted session...'
                     : 'Point your camera at the QR Code in Pro PC Remote on Windows',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 13),

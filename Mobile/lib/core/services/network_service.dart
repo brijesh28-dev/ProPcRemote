@@ -22,14 +22,17 @@ class NetworkService extends Notifier<NetworkState> {
 
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
+  Timer? _handshakeTimer;
 
   String? _pairingPin;
   String? _pairTokenB64;
   String? _trustedPcPubB64;
+  Map<String, String> _pairTokensByPc = {};
   String? _deviceId;
   String? _pubKeyB64;
   String? _lastHost;
   int _lastPort = 45556;
+  int _connectingPort = 45556;
   bool _autoConnectEnabled = true;
   bool _autoReconnectEnabled = true;
   bool _developerMode = false;
@@ -60,6 +63,7 @@ class NetworkService extends Notifier<NetworkState> {
   bool get supportsBin3 => _supportsBin3;
   bool get supportsGet3 => _supportsGet3;
 
+  static const Duration handshakeTimeout = Duration(seconds: 8);
   static const String _lastHostPrefKey = 'last_pc_host';
   static const String _lastPortPrefKey = 'last_pc_port';
   static const String _savedPcsPrefKey = 'saved_pc_profiles_v1';
@@ -100,6 +104,7 @@ class NetworkService extends Notifier<NetworkState> {
     _connectionEpoch++;
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _handshakeTimer?.cancel();
     _discovery.stop();
     unawaited(_transport.dispose());
     unawaited(_offerController.close());
@@ -157,6 +162,13 @@ class NetworkService extends Notifier<NetworkState> {
     _pairingPin = creds.pairingPin;
     _pairTokenB64 = creds.pairTokenB64;
     _trustedPcPubB64 = creds.trustedPcPubB64;
+    _pairTokensByPc = Map<String, String>.from(creds.pairTokensByPc);
+    if (_trustedPcPubB64 != null &&
+        _trustedPcPubB64!.isNotEmpty &&
+        _pairTokenB64 != null &&
+        _pairTokenB64!.isNotEmpty) {
+      _pairTokensByPc[_trustedPcPubB64!] = _pairTokenB64!;
+    }
 
     final savedPcs = SavedPcProfile.decodeList(prefs.getString(_savedPcsPrefKey));
 
@@ -199,14 +211,64 @@ class NetworkService extends Notifier<NetworkState> {
     _log('Pairing PIN saved securely.');
   }
 
-  Future<void> clearPairingPin() async {
+  Future<void> clearPairingPin({bool forgetActivePc = true}) async {
     final store = ref.read(credentialStoreProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+    final forgottenPub = _trustedPcPubB64;
+    if (forgetActivePc && forgottenPub != null && forgottenPub.isNotEmpty) {
+      _pairTokensByPc.remove(forgottenPub);
+      final remainingPcs = state.savedPcs
+          .where((p) => p.pcIdPubB64 != forgottenPub)
+          .toList(growable: false);
+      if (remainingPcs.isEmpty) {
+        await prefs.remove(_savedPcsPrefKey);
+      } else {
+        await prefs.setString(_savedPcsPrefKey, SavedPcProfile.encodeList(remainingPcs));
+      }
+      await prefs.remove(_lastHostPrefKey);
+      await prefs.remove(_lastPortPrefKey);
+      _lastHost = null;
+      _lastPort = 45556;
+      final current = await store.readCredentials();
+      await store.writeCredentials(
+        current.copyWith(
+          clearPin: true,
+          clearPairToken: true,
+          clearTrustedPcPub: true,
+          pairTokensByPc: Map<String, String>.unmodifiable(_pairTokensByPc),
+        ),
+      );
+      _pairingPin = null;
+      _pairTokenB64 = null;
+      _trustedPcPubB64 = null;
+      _authFailed = false;
+      state = state.copyWith(
+        clearTrustedPcPub: true,
+        hasPairToken: false,
+        savedPcs: remainingPcs,
+      );
+      _log('Trusted PC forgotten and pairing credentials cleared.');
+      return;
+    }
+
     await store.clearPairingSecrets();
+    if (forgetActivePc) {
+      await prefs.remove(_lastHostPrefKey);
+      await prefs.remove(_lastPortPrefKey);
+      await prefs.remove(_savedPcsPrefKey);
+      _lastHost = null;
+      _lastPort = 45556;
+      _pairTokensByPc.clear();
+    }
     _pairingPin = null;
     _pairTokenB64 = null;
     _trustedPcPubB64 = null;
     _authFailed = false;
-    state = state.copyWith(clearTrustedPcPub: true, hasPairToken: false);
+    state = state.copyWith(
+      clearTrustedPcPub: true,
+      hasPairToken: false,
+      savedPcs: forgetActivePc ? const [] : state.savedPcs,
+    );
     _log('Pairing credentials cleared.');
   }
 
@@ -215,12 +277,17 @@ class NetworkService extends Notifier<NetworkState> {
     final prefs = ref.read(sharedPreferencesProvider);
     final store = ref.read(credentialStoreProvider);
     await store.clearAll();
-    await prefs.clear();
+    // Only remove pairing/connection preferences — preserve user theme, macros, favorites, etc.
+    await prefs.remove(_lastHostPrefKey);
+    await prefs.remove(_lastPortPrefKey);
+    await prefs.remove(_savedPcsPrefKey);
     _pairingPin = null;
     _pairTokenB64 = null;
     _trustedPcPubB64 = null;
+    _pairTokensByPc.clear();
     _lastHost = null;
     _lastPort = 45556;
+    _connectingPort = 45556;
     _authFailed = false;
     await _initIdentityAndPrefs();
   }
@@ -257,7 +324,6 @@ class NetworkService extends Notifier<NetworkState> {
     _manualDisconnect = false;
     _authFailed = false;
     _reconnectAttempts = 0;
-    _lastPort = port;
     _log('Manual connect to $ip:$port…');
     state = state.copyWith(isDiscovering: true, clearStatusMessage: true);
 
@@ -313,7 +379,6 @@ class NetworkService extends Notifier<NetworkState> {
       await disconnect();
       _manualDisconnect = false;
       _authFailed = false;
-      _lastPort = parsed.port;
       state = state.copyWith(isDiscovering: true, clearStatusMessage: true);
 
       for (final ip in parsed.hosts) {
@@ -363,14 +428,18 @@ class NetworkService extends Notifier<NetworkState> {
     String host, {
     String? overridePin,
     String? overrideQrSecret,
+    String? overridePairToken,
+    String? overrideTrustedPcPub,
     String? expectedPcPub,
     bool allowNewPc = false,
   }) async {
     if (state.isConnected || _isConnecting) return state.isConnected;
     _isConnecting = true;
     final epoch = ++_connectionEpoch;
+    _connectingPort = port;
     _supportsBin3 = false;
     _supportsGet3 = false;
+    _handshakeTimer?.cancel();
 
     try {
       if (_deviceId == null || _pubKeyB64 == null) {
@@ -380,6 +449,10 @@ class NetworkService extends Notifier<NetworkState> {
       final effectiveAllowNew = allowNewPc ||
           (overridePin != null && overridePin.isNotEmpty) ||
           (overrideQrSecret != null && overrideQrSecret.isNotEmpty);
+      final effectiveTrustedPub = overrideTrustedPcPub ?? _trustedPcPubB64;
+      final effectivePairToken = overridePairToken ??
+          (expectedPcPub != null ? _pairTokensByPc[expectedPcPub] : null) ??
+          _pairTokenB64;
 
       _handshake = PairingHandshakeCoordinator(
         crypto: _transport.crypto,
@@ -392,11 +465,11 @@ class NetworkService extends Notifier<NetworkState> {
         ),
         mobileIdPubB64: _pubKeyB64!,
         expectedPcPubB64: expectedPcPub,
-        trustedPcPubB64: _trustedPcPubB64,
+        trustedPcPubB64: effectiveTrustedPub,
         allowNewPc: effectiveAllowNew,
         qrSecretOverride: overrideQrSecret,
         pinOverride: overridePin,
-        storedPairTokenB64: _pairTokenB64,
+        storedPairTokenB64: effectivePairToken,
         storedPin: _pairingPin,
       );
 
@@ -409,12 +482,21 @@ class NetworkService extends Notifier<NetworkState> {
       _lastRxAt = ref.read(clockProvider).now();
       _pingsSinceLastRx = 0;
 
+      // Bound the pre-auth handshake so a silent server returns to discovery.
+      _handshakeTimer?.cancel();
+      _handshakeTimer = Timer(handshakeTimeout, () {
+        if (epoch != _connectionEpoch || _transport.handshakeComplete || _manualDisconnect) return;
+        _log('Handshake timed out after ${handshakeTimeout.inSeconds}s — returning to discovery.');
+        state = state.copyWith(statusMessage: 'Handshake timed out');
+        _handleDisconnect(epoch);
+      });
+
       state = state.copyWith(
         isDiscovering: true,
         connectedIp: ip,
         connectedHost: host,
       );
-      _log('TCP connected to $host ($ip:$port) — awaiting WELCOME2…');
+      _log('TCP connected to $host ($ip:$port) — awaiting WELCOME…');
       return true;
     } catch (e) {
       _log('TCP connect to $ip:$port failed: $e');
@@ -467,8 +549,10 @@ class NetworkService extends Notifier<NetworkState> {
           return;
         }
         if (step.authenticated) {
+          _handshakeTimer?.cancel();
           final store = ref.read(credentialStoreProvider);
           var creds = await store.readCredentials();
+          final verifiedPub = step.verifiedPcIdentityPubB64 ?? _trustedPcPubB64;
           if (step.verifiedPcIdentityPubB64 != null) {
             _trustedPcPubB64 = step.verifiedPcIdentityPubB64;
             creds = creds.copyWith(trustedPcPubB64: _trustedPcPubB64);
@@ -476,7 +560,17 @@ class NetworkService extends Notifier<NetworkState> {
           if (step.newPairTokenB64 != null) {
             _pairTokenB64 = step.newPairTokenB64;
             _pairingPin = null;
-            creds = creds.copyWith(pairTokenB64: _pairTokenB64, clearPin: true);
+            if (verifiedPub != null && verifiedPub.isNotEmpty) {
+              _pairTokensByPc[verifiedPub] = _pairTokenB64!;
+            }
+            creds = creds.copyWith(
+              pairTokenB64: _pairTokenB64,
+              clearPin: true,
+              pairTokensByPc: Map<String, String>.unmodifiable(_pairTokensByPc),
+            );
+          } else if (verifiedPub != null && _pairTokensByPc.containsKey(verifiedPub)) {
+            _pairTokenB64 = _pairTokensByPc[verifiedPub];
+            creds = creds.copyWith(pairTokenB64: _pairTokenB64);
           }
           await store.writeCredentials(creds);
 
@@ -484,6 +578,7 @@ class NetworkService extends Notifier<NetworkState> {
           final ip = state.connectedIp ?? '';
           final host = state.connectedHost ?? '';
           _lastHost = ip;
+          _lastPort = _connectingPort;
           await prefs.setString(_lastHostPrefKey, ip);
           await prefs.setInt(_lastPortPrefKey, _lastPort);
 
@@ -505,6 +600,7 @@ class NetworkService extends Notifier<NetworkState> {
           _discovery.stop();
           _reconnectTimer?.cancel();
 
+          final proto = step.protocolVersion ?? 'v3';
           state = state.copyWith(
             isConnected: true,
             isDiscovering: false,
@@ -513,13 +609,14 @@ class NetworkService extends Notifier<NetworkState> {
             trustedPcPubB64: _trustedPcPubB64,
             hasPairToken: _pairTokenB64 != null && _pairTokenB64!.isNotEmpty,
             sasCode: step.sasCode,
+            protocolVersion: proto,
             pcMacAddress: step.pcMacAddress,
             savedPcs: updatedPcs ?? state.savedPcs,
             clearStatusMessage: true,
           );
           _completeAuth(true);
           _startHeartbeat(epoch);
-          _log('READY3 — Encrypted bridge active with $host ($ip)');
+          _log('READY ($proto) — Encrypted bridge active with $host ($ip:$_lastPort)');
           unawaited(sendQuery('CAPS:BIN3').then((rsp) {
             if (epoch == _connectionEpoch && rsp != null && rsp.contains('BIN3')) {
               _supportsBin3 = true;
@@ -614,11 +711,25 @@ class NetworkService extends Notifier<NetworkState> {
     }
   }
 
+  /// Extracts only the command prefix/name so typed text, clipboard data, and file paths
+  /// are never written to the copyable diagnostics log.
+  static String redactWireMessage(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'EMPTY';
+    final parts = trimmed.split(':');
+    if (parts.length == 1) return parts[0];
+    final prefix = parts[0].toUpperCase();
+    if (prefix == 'CMD') {
+      final cmdName = parts[1].split('|').first;
+      return 'CMD:$cmdName';
+    }
+    return '${parts[0]}:${parts[1]}';
+  }
+
   void sendRaw(String raw) {
     if (!state.isConnected || !_transport.handshakeComplete) return;
     if (_developerMode && raw != 'PING') {
-      final header = raw.length > 48 ? '${raw.substring(0, 48)}…' : raw;
-      _log('[DEV] TX $header');
+      _log('[DEV] TX ${redactWireMessage(raw)}');
     }
     unawaited(_transport.sendEncryptedLine(raw));
   }
@@ -626,8 +737,7 @@ class NetworkService extends Notifier<NetworkState> {
   Future<String?> sendQuery(String query, {Duration timeout = const Duration(seconds: 8)}) async {
     if (!state.isConnected || !_transport.handshakeComplete) return null;
     if (_developerMode) {
-      final qHeader = query.length > 48 ? '${query.substring(0, 48)}…' : query;
-      _log('[DEV] TX REQ $qHeader');
+      _log('[DEV] TX REQ ${redactWireMessage(query)}');
     }
     return _transport.sendTextQuery(query, timeout: timeout);
   }
@@ -718,6 +828,7 @@ class NetworkService extends Notifier<NetworkState> {
   void _handleDisconnect(int epoch) {
     if (epoch != _connectionEpoch) return;
     _heartbeatTimer?.cancel();
+    _handshakeTimer?.cancel();
     _transport.closeSocketOnlySync();
     _supportsBin3 = false;
     _supportsGet3 = false;
@@ -728,6 +839,8 @@ class NetworkService extends Notifier<NetworkState> {
       isDiscovering: _connectingFromQr,
       clearConnectedIp: true,
       clearConnectedHost: true,
+      clearProtocolVersion: true,
+      clearSasCode: true,
       latencyMs: 0,
       clearTelemetry: true,
     );
@@ -760,6 +873,7 @@ class NetworkService extends Notifier<NetworkState> {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _heartbeatTimer?.cancel();
+    _handshakeTimer?.cancel();
     _discovery.stop();
     _supportsBin3 = false;
     _supportsGet3 = false;
@@ -771,6 +885,8 @@ class NetworkService extends Notifier<NetworkState> {
       isDiscovering: false,
       clearConnectedIp: true,
       clearConnectedHost: true,
+      clearProtocolVersion: true,
+      clearSasCode: true,
       latencyMs: 0,
       clearTelemetry: true,
     );
@@ -806,14 +922,47 @@ class NetworkService extends Notifier<NetworkState> {
   Future<bool> switchSavedPc(String pcIdPubB64) async {
     final target = state.savedPcs.where((p) => p.pcIdPubB64 == pcIdPubB64).firstOrNull;
     if (target == null || target.hosts.isEmpty) return false;
+    final tokenForTarget = _pairTokensByPc[pcIdPubB64];
+    if (tokenForTarget == null || tokenForTarget.isEmpty) {
+      state = state.copyWith(
+        statusMessage: 'Saved credentials missing for ${target.name} — scan QR or enter PIN to re-pair',
+      );
+      return false;
+    }
     await disconnect();
     _manualDisconnect = false;
     _authFailed = false;
-    _lastPort = target.port;
+    _reconnectAttempts = 0;
+    state = state.copyWith(isDiscovering: true, clearStatusMessage: true);
     for (final host in target.hosts) {
-      final ok = await connectToIp(host, port: target.port);
-      if (ok) return true;
+      final completer = Completer<bool>();
+      _authCompleter = completer;
+      final ok = await _connectTcp(
+        host.trim(),
+        target.port,
+        target.name,
+        overridePairToken: tokenForTarget,
+        overrideTrustedPcPub: pcIdPubB64,
+        expectedPcPub: pcIdPubB64,
+        allowNewPc: false,
+      );
+      if (!ok) {
+        _authCompleter = null;
+        continue;
+      }
+      final authed = await completer.future.timeout(
+        handshakeTimeout,
+        onTimeout: () => false,
+      );
+      _authCompleter = null;
+      if (authed) return true;
+      _transport.closeSocketOnlySync();
     }
+    state = state.copyWith(
+      isDiscovering: false,
+      statusMessage: state.statusMessage ??
+          'Could not reconnect to ${target.name} — scan QR or enter PIN to re-pair',
+    );
     return false;
   }
 

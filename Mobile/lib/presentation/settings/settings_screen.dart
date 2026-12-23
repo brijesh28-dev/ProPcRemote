@@ -182,7 +182,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         section: 'Diagnostics',
         icon: Icons.monitor_heart_outlined,
         title: 'Connection Diagnostics',
-        description: 'Protocol v2 keys, packet counts & live transport log',
+        description: net.protocolVersion != null
+            ? 'Protocol ${net.protocolVersion} keys, packet counts & live transport log'
+            : 'Identity keys, packet counts & live transport log',
         value: 'TX ${net.txPacketCount} · RX ${net.rxPacketCount}',
         onTap: () => Navigator.push(
           context,

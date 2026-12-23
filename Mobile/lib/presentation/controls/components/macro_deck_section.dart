@@ -88,67 +88,83 @@ Future<CustomMacro?> showCreateMacroDialog(BuildContext context) async {
   final nameCtrl = TextEditingController();
   final stepsCtrl = TextEditingController(text: 'KEY:CHORD:CTRL+SHIFT|T');
   final formKey = GlobalKey<FormState>();
+  bool requireConfirm = false;
 
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) {
       final p = ctx.palette;
-      return AlertDialog(
-        backgroundColor: p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: p.border),
-        ),
-        title: Text('New Custom Macro', style: TextStyle(color: p.textPrimary)),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: nameCtrl,
-                style: TextStyle(color: p.textPrimary),
-                decoration: InputDecoration(
-                  labelText: 'Macro Name',
-                  hintText: 'Reopen Closed Tab',
-                  labelStyle: TextStyle(color: p.textSecondary),
-                ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: stepsCtrl,
-                style: TextStyle(color: p.textPrimary),
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Commands (one per line)',
-                  hintText: 'KEY:CHORD:CTRL|C\nCMD:PlayPause',
-                  labelStyle: TextStyle(color: p.textSecondary),
-                ),
-                validator: (v) {
-                  final lines = (v ?? '')
-                      .split('\n')
-                      .map((l) => l.trim())
-                      .where((l) => l.isNotEmpty)
-                      .toList();
-                  if (lines.isEmpty || !lines.every(CustomMacro.isValidStep)) {
-                    return 'Use CMD:, KEY:, SET:, APP:, or MOUSE:';
-                  }
-                  return null;
-                },
-              ),
-            ],
+      return StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: p.border),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save'),
+          title: Text('New Custom Macro', style: TextStyle(color: p.textPrimary)),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: nameCtrl,
+                  style: TextStyle(color: p.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Macro Name',
+                    hintText: 'Reopen Closed Tab',
+                    labelStyle: TextStyle(color: p.textSecondary),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: stepsCtrl,
+                  style: TextStyle(color: p.textPrimary),
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    labelText: 'Commands (one per line)',
+                    hintText: 'KEY:CHORD:CTRL|C\nCMD:PlayPause',
+                    labelStyle: TextStyle(color: p.textSecondary),
+                  ),
+                  validator: (v) {
+                    final lines = (v ?? '')
+                        .split('\n')
+                        .map((l) => l.trim())
+                        .where((l) => l.isNotEmpty)
+                        .toList();
+                    final bad = CustomMacro.validateAllSteps(lines);
+                    if (bad != null) {
+                      return 'Step ${bad.index + 1}: ${bad.error}';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Always confirm before running',
+                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                  ),
+                  value: requireConfirm,
+                  onChanged: (v) => setDialogState(() => requireConfirm = v ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                ),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
       );
     },
   );
@@ -158,13 +174,14 @@ Future<CustomMacro?> showCreateMacroDialog(BuildContext context) async {
     final steps = stepsCtrl.text
         .split('\n')
         .map((l) => l.trim())
-        .where(CustomMacro.isValidStep)
+        .where((l) => l.isNotEmpty)
         .toList(growable: false);
-    if (steps.isEmpty) return null;
+    if (CustomMacro.validateAllSteps(steps) != null) return null;
     return CustomMacro(
       id: 'macro_${DateTime.now().millisecondsSinceEpoch}',
       label: nameCtrl.text.trim(),
       steps: steps,
+      requiresConfirmation: requireConfirm,
     );
   } finally {
     nameCtrl.dispose();

@@ -113,7 +113,7 @@ class MethodChannelPublicDownloadsPort implements PublicDownloadsPort {
     } on MissingPluginException {
       return const [];
     } catch (_) {
-      return const [];
+      rethrow;
     }
   }
 

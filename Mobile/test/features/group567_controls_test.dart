@@ -224,7 +224,16 @@ void main() {
       label: 'Bad Macro',
       steps: ['CMD:DoesNotExist'],
     );
-    final err = await vm.runCustomMacro(badMacro);
+    final preErr = await vm.runCustomMacro(badMacro);
+    expect(preErr, contains('Step 1 invalid'));
+    expect(fakeNet.sentPayloads, isNot(contains('QUERY:CMD:DoesNotExist')));
+
+    const serverRejectedMacro = CustomMacro(
+      id: 'bad2',
+      label: 'Older Host Macro',
+      steps: ['CMD:ToggleNightLight'],
+    );
+    final err = await vm.runCustomMacro(serverRejectedMacro);
     expect(err, contains('UNKNOWN_CMD'));
   });
 

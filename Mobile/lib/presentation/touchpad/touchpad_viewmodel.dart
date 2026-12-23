@@ -28,11 +28,14 @@ class TouchpadState {
   final double sensitivity;
   final bool scrollMode;
   final bool naturalScrolling;
+  final bool fastTapClick;
   final bool hapticFeedback;
   final bool ctrlPressed;
   final bool altPressed;
   final bool shiftPressed;
   final bool winPressed;
+  final int presentationElapsedSeconds;
+  final bool isPresentationTimerRunning;
   final List<QuickShortcut> quickShortcuts;
 
   const TouchpadState({
@@ -46,11 +49,14 @@ class TouchpadState {
     this.sensitivity = 0.5,
     this.scrollMode = false,
     this.naturalScrolling = true,
+    this.fastTapClick = false,
     this.hapticFeedback = true,
     required this.ctrlPressed,
     required this.altPressed,
     required this.shiftPressed,
     required this.winPressed,
+    this.presentationElapsedSeconds = 0,
+    this.isPresentationTimerRunning = false,
     required this.quickShortcuts,
   });
 
@@ -65,11 +71,14 @@ class TouchpadState {
     double? sensitivity,
     bool? scrollMode,
     bool? naturalScrolling,
+    bool? fastTapClick,
     bool? hapticFeedback,
     bool? ctrlPressed,
     bool? altPressed,
     bool? shiftPressed,
     bool? winPressed,
+    int? presentationElapsedSeconds,
+    bool? isPresentationTimerRunning,
     List<QuickShortcut>? quickShortcuts,
   }) {
     return TouchpadState(
@@ -83,11 +92,14 @@ class TouchpadState {
       sensitivity: sensitivity ?? this.sensitivity,
       scrollMode: scrollMode ?? this.scrollMode,
       naturalScrolling: naturalScrolling ?? this.naturalScrolling,
+      fastTapClick: fastTapClick ?? this.fastTapClick,
       hapticFeedback: hapticFeedback ?? this.hapticFeedback,
       ctrlPressed: ctrlPressed ?? this.ctrlPressed,
       altPressed: altPressed ?? this.altPressed,
       shiftPressed: shiftPressed ?? this.shiftPressed,
       winPressed: winPressed ?? this.winPressed,
+      presentationElapsedSeconds: presentationElapsedSeconds ?? this.presentationElapsedSeconds,
+      isPresentationTimerRunning: isPresentationTimerRunning ?? this.isPresentationTimerRunning,
       quickShortcuts: quickShortcuts ?? this.quickShortcuts,
     );
   }
@@ -99,12 +111,18 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
   double _pendingDx = 0;
   double _pendingDy = 0;
   Timer? _coalesceTimer;
+  Timer? _presentationTickTimer;
+  final Stopwatch _presentationStopwatch = Stopwatch();
   bool _isPointerActive = false;
   DateTime? _lastLocalMoveAt;
 
   @override
   TouchpadState build() {
-    ref.onDispose(() => _coalesceTimer?.cancel());
+    ref.onDispose(() {
+      _coalesceTimer?.cancel();
+      _presentationTickTimer?.cancel();
+      _presentationStopwatch.stop();
+    });
 
     ref.listen(networkServiceProvider, (prev, next) {
       final t = next.telemetry;
@@ -114,11 +132,14 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
           (_lastLocalMoveAt != null &&
               now.difference(_lastLocalMoveAt!) < _telemetryCursorSettleWindow);
       final shouldSyncCursor = telemetryChanged && !inLocalMoveHold;
+      // M31: clear local drag lock state whenever connection drops.
+      final nextDragLocked = next.isConnected ? state.isDragLocked : false;
 
       state = state.copyWith(
         isConnected: next.isConnected,
         connectedHost: next.connectedHost ?? 'Windows PC',
         latencyMs: next.latencyMs,
+        isDragLocked: nextDragLocked,
         cursorX: shouldSyncCursor ? t.cursorX.clamp(0.0, 1.0) : state.cursorX,
         cursorY: shouldSyncCursor ? t.cursorY.clamp(0.0, 1.0) : state.cursorY,
       );
@@ -128,6 +149,7 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       state = state.copyWith(
         sensitivity: next.pointerSpeed,
         naturalScrolling: next.naturalScrolling,
+        fastTapClick: next.fastTapClick,
         hapticFeedback: next.hapticFeedback,
       );
     });
@@ -145,6 +167,7 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       isDragLocked: false,
       sensitivity: settings.pointerSpeed,
       naturalScrolling: settings.naturalScrolling,
+      fastTapClick: settings.fastTapClick,
       hapticFeedback: settings.hapticFeedback,
       ctrlPressed: false,
       altPressed: false,
@@ -163,7 +186,46 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
 
   NetworkService get _net => ref.read(networkServiceProvider.notifier);
 
-  void setMode(TouchpadMode mode) => state = state.copyWith(currentMode: mode);
+  void setMode(TouchpadMode mode) {
+    // M31: release Drag Lock when leaving pointer-capable modes.
+    if (state.isDragLocked && mode != TouchpadMode.touchpad && mode != TouchpadMode.hybrid) {
+      if (state.isConnected) _net.sendRaw('MOUSE:LUP');
+      state = state.copyWith(currentMode: mode, isDragLocked: false);
+      return;
+    }
+    state = state.copyWith(currentMode: mode);
+  }
+
+  // M50: Presentation timer persists across mode switches inside TouchpadViewModel.
+  void togglePresentationTimer() {
+    if (_presentationStopwatch.isRunning) {
+      _presentationStopwatch.stop();
+      _presentationTickTimer?.cancel();
+      _presentationTickTimer = null;
+      state = state.copyWith(
+        isPresentationTimerRunning: false,
+        presentationElapsedSeconds: _presentationStopwatch.elapsed.inSeconds,
+      );
+    } else {
+      _presentationStopwatch.start();
+      _presentationTickTimer?.cancel();
+      _presentationTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!ref.mounted) return;
+        state = state.copyWith(
+          presentationElapsedSeconds: _presentationStopwatch.elapsed.inSeconds,
+        );
+      });
+      state = state.copyWith(
+        isPresentationTimerRunning: true,
+        presentationElapsedSeconds: _presentationStopwatch.elapsed.inSeconds,
+      );
+    }
+  }
+
+  void resetPresentationTimer() {
+    _presentationStopwatch.reset();
+    state = state.copyWith(presentationElapsedSeconds: 0);
+  }
 
   void onPointerStart() {
     _isPointerActive = true;
@@ -242,7 +304,38 @@ class TouchpadViewModel extends Notifier<TouchpadState> {
       sendKeyCommand(text.toUpperCase());
       return;
     }
+    // M34: submitting multi-character plain text consumes/clears armed modifiers explicitly.
+    if (_hasActiveModifiers()) {
+      resetModifiers();
+    }
     _net.sendRaw('KEY:TYPE:$text');
+  }
+
+  /// M14: sends keyboard text with acknowledgement so callers keep the draft on failure.
+  Future<String?> sendKeyboardTextConfirmed(String text) async {
+    if (text.isEmpty) return null;
+    if (!state.isConnected) {
+      return 'Connect to PC before sending text.';
+    }
+    if (text.length == 1 && _hasActiveModifiers()) {
+      final mods = _activeModifierList();
+      final rsp = await _net.sendQuery('KEY:CHORD:${mods.join('+')}|${text.toUpperCase()}');
+      if (rsp == 'OK') {
+        resetModifiers();
+        return null;
+      }
+      if (rsp == null) return 'No response from PC.';
+      return rsp;
+    }
+    final rsp = await _net.sendQuery('KEY:TYPE:$text');
+    if (rsp == 'OK') {
+      if (_hasActiveModifiers()) resetModifiers();
+      return null;
+    }
+    if (rsp == null) return 'No response from PC.';
+    if (rsp == 'BLOCKED:SAFE_MODE') return 'Blocked by PC Safe Mode.';
+    if (rsp == 'BLOCKED:INPUT_DISABLED') return 'Remote input is disabled on PC.';
+    return rsp;
   }
 
   void sendKeyCommand(String keyName) {

@@ -15,6 +15,7 @@ class HandshakeStepOutcome {
   final String? sasCode;
   final String? negotiatedCaps;
   final String? pcMacAddress;
+  final String? protocolVersion;
 
   const HandshakeStepOutcome({
     this.handled = false,
@@ -28,6 +29,7 @@ class HandshakeStepOutcome {
     this.sasCode,
     this.negotiatedCaps,
     this.pcMacAddress,
+    this.protocolVersion,
   });
 }
 
@@ -279,6 +281,7 @@ class PairingHandshakeCoordinator {
         sasCode: serverSas,
         negotiatedCaps: caps,
         pcMacAddress: (mac != null && mac.isNotEmpty) ? mac : null,
+        protocolVersion: isReady3 ? 'v3' : 'v2',
       );
     }
 

@@ -1,69 +1,36 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
 
-class PresentationPanel extends StatefulWidget {
+class PresentationPanel extends StatelessWidget {
   final void Function(String command) onSendRaw;
   final void Function(double dx, double dy) onPointerMove;
+  final int elapsedSeconds;
+  final bool isRunning;
+  final VoidCallback onToggleTimer;
+  final VoidCallback onResetTimer;
   final bool hapticFeedback;
 
   const PresentationPanel({
     super.key,
     required this.onSendRaw,
     required this.onPointerMove,
+    required this.elapsedSeconds,
+    required this.isRunning,
+    required this.onToggleTimer,
+    required this.onResetTimer,
     this.hapticFeedback = true,
   });
 
-  @override
-  State<PresentationPanel> createState() => _PresentationPanelState();
-}
-
-class _PresentationPanelState extends State<PresentationPanel> {
-  final Stopwatch _stopwatch = Stopwatch();
-  Timer? _tickTimer;
-  String _elapsedText = '00:00';
-
-  @override
-  void dispose() {
-    _tickTimer?.cancel();
-    _stopwatch.stop();
-    super.dispose();
-  }
-
-  void _toggleTimer() {
-    setState(() {
-      if (_stopwatch.isRunning) {
-        _stopwatch.stop();
-        _tickTimer?.cancel();
-      } else {
-        _stopwatch.start();
-        _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (!mounted) return;
-          setState(_syncElapsed);
-        });
-      }
-      _syncElapsed();
-    });
-  }
-
-  void _resetTimer() {
-    setState(() {
-      _stopwatch.reset();
-      _syncElapsed();
-    });
-  }
-
-  void _syncElapsed() {
-    final secs = _stopwatch.elapsed.inSeconds;
-    final mins = (secs ~/ 60).toString().padLeft(2, '0');
-    final rem = (secs % 60).toString().padLeft(2, '0');
-    _elapsedText = '$mins:$rem';
+  String get _elapsedText {
+    final mins = (elapsedSeconds ~/ 60).toString().padLeft(2, '0');
+    final rem = (elapsedSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$rem';
   }
 
   void _fire(String cmd) {
-    if (widget.hapticFeedback) HapticFeedback.lightImpact();
-    widget.onSendRaw(cmd);
+    if (hapticFeedback) HapticFeedback.lightImpact();
+    onSendRaw(cmd);
   }
 
   @override
@@ -97,16 +64,16 @@ class _PresentationPanelState extends State<PresentationPanel> {
                 ),
                 const Spacer(),
                 IconButton(
-                  tooltip: _stopwatch.isRunning ? 'Pause timer' : 'Start timer',
-                  onPressed: _toggleTimer,
+                  tooltip: isRunning ? 'Pause timer' : 'Start timer',
+                  onPressed: onToggleTimer,
                   icon: Icon(
-                    _stopwatch.isRunning ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                    isRunning ? Icons.pause_circle_filled : Icons.play_circle_filled,
                     color: p.primary,
                   ),
                 ),
                 IconButton(
                   tooltip: 'Reset timer',
-                  onPressed: _resetTimer,
+                  onPressed: onResetTimer,
                   icon: Icon(Icons.replay_rounded, color: p.textSecondary),
                 ),
               ],
@@ -168,7 +135,7 @@ class _PresentationPanelState extends State<PresentationPanel> {
           const SizedBox(height: 12),
           Expanded(
             child: GestureDetector(
-              onPanUpdate: (d) => widget.onPointerMove(d.delta.dx, d.delta.dy),
+              onPanUpdate: (d) => onPointerMove(d.delta.dx, d.delta.dy),
               child: Container(
                 decoration: BoxDecoration(
                   color: p.surfaceInset,
