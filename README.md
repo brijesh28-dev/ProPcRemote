@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.png" alt="Pro PC Remote — Protocol v3 Encrypted PC & Mobile Companion" width="100%" />
+<a href="https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4"><img src="docs/assets/hero-banner.png" alt="Pro PC Remote — Protocol v3 Encrypted PC & Mobile Companion" width="100%" /></a>
 
-<br/><br/>
+[▶ Watch the Pro PC Remote launch video · 30 seconds](https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4)
+
+<br/>
 
 [![CI](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml/badge.svg)](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml)
 [![Release v1.0.1](https://img.shields.io/badge/Release-v1.0.1-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.1)
