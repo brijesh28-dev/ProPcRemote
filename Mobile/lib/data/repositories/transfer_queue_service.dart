@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import '../../core/protocol/remote_result.dart';
 import 'phone_file_repository.dart';
+import '../../core/services/android_upload.dart';
+import 'upload_stream.dart';
 
 class TransferSpeedMeter {
   final Stopwatch _totalSw = Stopwatch()..start();
@@ -416,21 +418,12 @@ class TransferQueueService {
         return false;
       }
 
-      // Compute SHA-256 in a background isolate concurrently with chunk upload so
-      // large files begin streaming immediately with live progress at 0% -> 100%.
-      final shaFuture = phoneRepo.computeSha256Hex(localPath).then<String?>(
-            (v) => v,
-            onError: (_) => null,
-          );
-      final raf = await localFile.open(mode: FileMode.read);
-      var rafClosed = false;
+      final direct = AndroidUpload.supports(localPath);
       final meter = TransferSpeedMeter();
       var uploadedBytes = 0;
-
-      Future<Uint8List> readSlice(int offset, int len) async {
-        await raf.setPosition(offset);
-        return await raf.read(len);
-      }
+      final int block = sendBinaryPutChunk != null && totalBytes >= 32 * chunkSize
+          ? 2 * chunkSize
+          : chunkSize;
 
       Future<String?> putChunk(int offset, Uint8List bytes) async {
         if (sendBinaryPutChunk != null) {
@@ -451,125 +444,57 @@ class TransferQueueService {
         );
       }
 
-      try {
-        if (totalBytes == 0) {
-          final rsp = await putChunk(0, Uint8List(0));
-          if (rsp != 'OK') {
-            onProgress(
-              bytesPerSec: 0,
-              errorMessage: rsp ?? 'Upload failed',
-              terminalState: 'failed',
-            );
-            return false;
-          }
-        } else {
-          final chunkCount = (totalBytes + chunkSize - 1) ~/ chunkSize;
-          var resumeStartIdx = 0;
-
-          if (autoResume && chunkCount > 1) {
-            final partRsp = await sendQuery('FILE:PARTSIZE:$destPath');
-            final partBytes = int.tryParse(partRsp?.trim() ?? '0') ?? 0;
-            if (partBytes >= chunkSize && partBytes < totalBytes) {
-              resumeStartIdx = partBytes ~/ chunkSize;
-              uploadedBytes = resumeStartIdx * chunkSize;
-            }
-          }
-
-          if (resumeStartIdx == 0) {
-            final firstLen = math.min(chunkSize, totalBytes);
-            final firstBytes = await readSlice(0, firstLen);
-            final firstRsp = await putChunk(0, firstBytes);
-            if (firstRsp != 'OK') {
-              onProgress(
-                bytesPerSec: 0,
-                errorMessage: firstRsp ?? 'Upload failed',
-                terminalState: 'failed',
-              );
-              return false;
-            }
-            uploadedBytes += firstBytes.length;
-            final firstSample = meter.record(firstBytes.length);
-            onProgress(
-              progress: (uploadedBytes / totalBytes).clamp(0.0, 1.0),
-              bytesPerSec: firstSample.liveBps,
-              peakBytesPerSec: firstSample.peakBps,
-            );
-            resumeStartIdx = 1;
-          }
-
-          if (resumeStartIdx < chunkCount) {
-            var nextIdx = resumeStartIdx;
-            var failed = false;
-            var cancelled = false;
-            String? errMsg;
-            Future<Uint8List> readQueue = Future.value(Uint8List(0));
-
-            Future<Uint8List> readQueued(int off, int len) {
-              final next = readQueue.then((_) => readSlice(off, len));
-              readQueue = next;
-              return next;
-            }
-
-            Future<void> worker() async {
-              while (!failed && !cancelled) {
-                if (await waitWhilePausedOrCheckCancelled(transferId)) {
-                  cancelled = true;
-                  return;
-                }
-                if (nextIdx >= chunkCount) return;
-                final idx = nextIdx++;
-                final off = idx * chunkSize;
-                final len = math.min(chunkSize, totalBytes - off);
-                final bytes = await readQueued(off, len);
-                final rsp = await putChunk(off, bytes);
-                if (rsp != 'OK') {
-                  failed = true;
-                  errMsg ??= rsp ?? 'Chunk $idx upload failed';
-                  return;
-                }
-                uploadedBytes += bytes.length;
-                final sample = meter.record(bytes.length);
-                onProgress(
-                  progress: (uploadedBytes / totalBytes).clamp(0.0, 1.0),
-                  bytesPerSec: sample.liveBps,
-                  peakBytesPerSec: sample.peakBps,
-                );
-              }
-            }
-
-            final remainingChunks = chunkCount - resumeStartIdx;
-            final workers = List.generate(
-              math.min(pipelineDepth, remainingChunks),
-              (_) => worker(),
-            );
-            await Future.wait(workers);
-
-            if (cancelled) {
-              onProgress(speed: 'Cancelled', bytesPerSec: 0, terminalState: 'cancelled');
-              unawaited(sendQuery('FILE:ABORT:$destPath'));
-              return false;
-            }
-            if (failed) {
-              onProgress(
-                bytesPerSec: 0,
-                errorMessage: errMsg ?? 'Upload failed',
-                terminalState: 'failed',
-              );
-              return false;
-            }
-          }
-        }
-      } finally {
-        if (!rafClosed) {
-          rafClosed = true;
-          try {
-            await raf.close();
-          } catch (_) {}
+      if (totalBytes > maxPcUploadBytes) {
+        throw StateError('PC supports files up to 16 GiB');
+      }
+      if (autoResume && totalBytes > block) {
+        final response = await sendQuery('FILE:PARTSIZE:$destPath');
+        final part = int.tryParse(response?.trim() ?? '') ?? 0;
+        if (part >= block && part < totalBytes) {
+          uploadedBytes = part ~/ block * block;
         }
       }
 
-      onProgress(speed: 'Verifying SHA-256…', terminalState: 'verifying');
-      final localShaHex = await shaFuture;
+      final resumeOffset = uploadedBytes;
+      final reader = direct ? await AndroidUpload.open(localPath) : null;
+      final file = direct ? null : await localFile.open();
+      final String? localShaHex;
+      try {
+        final hash = direct ? null : phoneRepo.computeSha256Hex(localPath)
+            .then<String?>((value) => value, onError: (_) => null);
+        if (file != null && uploadedBytes > 0) {
+          await file.setPosition(uploadedBytes);
+        }
+        final sent = await streamUpload(
+          total: totalBytes,
+          start: uploadedBytes,
+          skipPrefix: file != null,
+          chunk: block,
+          depth: block == chunkSize ? pipelineDepth : 4,
+          cancelled: () => waitWhilePausedOrCheckCancelled(transferId),
+          read: reader != null ? reader.read : file!.read,
+          send: putChunk,
+          progress: (length) {
+            uploadedBytes += length;
+            final sample = meter.record(length);
+            onProgress(
+              progress: totalBytes > 0 ? (uploadedBytes / totalBytes).clamp(0.0, 1.0) : null,
+              bytesPerSec: sample.liveBps,
+              peakBytesPerSec: sample.peakBps,
+            );
+          },
+        );
+        if (!sent || await waitWhilePausedOrCheckCancelled(transferId)) {
+          onProgress(speed: 'Cancelled', bytesPerSec: 0, terminalState: 'cancelled');
+          unawaited(sendQuery('FILE:ABORT:$destPath'));
+          return false;
+        }
+        onProgress(speed: 'Verifying SHA-256…', terminalState: 'verifying');
+        localShaHex = reader != null ? await reader.finish() : await hash;
+      } finally {
+        await reader?.close();
+        await file?.close();
+      }
       if (localShaHex == null || localShaHex.length != 64) {
         onProgress(
           bytesPerSec: 0,
@@ -580,7 +505,7 @@ class TransferQueueService {
       }
       final commitRsp = await sendQuery(
         'FILE:PUTDONE:$destPath|$localShaHex',
-        timeout: hashTimeoutForBytes(totalBytes),
+        timeout: hashTimeoutForBytes(uploadedBytes),
       );
       if (commitRsp != 'OK') {
         onProgress(
@@ -591,7 +516,7 @@ class TransferQueueService {
         return false;
       }
 
-      final finalStats = meter.finish(math.max(uploadedBytes, totalBytes));
+      final finalStats = meter.finish(uploadedBytes - resumeOffset);
       onProgress(
         progress: 1.0,
         bytesPerSec: 0,

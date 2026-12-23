@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import '../../core/services/android_upload.dart';
+import '../../data/repositories/upload_stream.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/protocol/remote_result.dart';
@@ -178,6 +180,7 @@ class FileTransferItem {
   }
 
   FileTransferItem copyWith({
+    String? fileName,
     String? totalSize,
     int? totalBytes,
     double? progress,
@@ -198,7 +201,7 @@ class FileTransferItem {
   }) {
     return FileTransferItem(
       id: id,
-      fileName: fileName,
+      fileName: fileName ?? this.fileName,
       isUpload: isUpload,
       totalSize: totalSize ?? this.totalSize,
       totalBytes: totalBytes ?? this.totalBytes,
@@ -551,6 +554,10 @@ class FilesViewModel extends Notifier<FilesState> {
     final favs = prefs.getStringList(_favPrefKey)?.toSet() ?? <String>{};
     final autoResume = ref.read(settingsViewModelProvider).autoResumeTransfers;
     final restoredTransfers = autoResume ? _readPersistedTransfers(prefs) : const <FileTransferItem>[];
+    if (AndroidUpload.available) {
+      final keep = restoredTransfers.map((t) => t.sourcePath).whereType<String>().toList();
+      unawaited(AndroidUpload.clearCache(keep).then<void>((_) {}, onError: (_) {}));
+    }
     if (!autoResume) {
       unawaited(prefs.remove(_resumablePrefKey));
     }
@@ -1324,7 +1331,7 @@ class FilesViewModel extends Notifier<FilesState> {
       _updateTransfer(
         id,
         progress: 0.0,
-        speed: 'Starting…',
+        speed: 'Preparing file…',
         bytesPerSec: 0,
         state: TransferState.transferring,
         destPath: destPathOverride,
@@ -1335,12 +1342,12 @@ class FilesViewModel extends Notifier<FilesState> {
       state = state.copyWith(transfers: [
         FileTransferItem(
           id: id,
-          fileName: fileName,
+          fileName: fileName.isEmpty ? 'Shared file' : fileName,
           isUpload: true,
           totalSize: '--',
           totalBytes: 0,
           progress: 0.0,
-          speed: 'Starting…',
+          speed: 'Preparing file…',
           state: TransferState.transferring,
           sourcePath: localPath,
           destPath: destPathOverride,
@@ -1351,6 +1358,21 @@ class FilesViewModel extends Notifier<FilesState> {
     }
     // M06: persist immediately so an app kill doesn't lose the job.
     _persistResumableTransfers();
+
+    final direct = AndroidUpload.supports(localPath);
+    if (direct && (fileName.isEmpty || fileName == 'Shared file')) {
+      try {
+        fileName = await AndroidUpload.name(localPath);
+        if (!ref.mounted || _cancelledTransfers.remove(id)) return true;
+        _updateTransfer(id, fileName: fileName);
+      } catch (_) {
+        if (ref.mounted) {
+          _updateTransfer(id, state: TransferState.failed, errorMessage: 'Cannot read shared file');
+          _persistResumableTransfers();
+        }
+        return false;
+      }
+    }
 
     // M21: resolve destination inside card lifecycle so missing inbox creates a visible failed card.
     String destPath;
@@ -1392,7 +1414,13 @@ class FilesViewModel extends Notifier<FilesState> {
       if (total > 0 && ref.mounted) {
         _updateTransfer(id, totalBytes: total, totalSize: formatBytes(total));
       }
-      materialized = await _phoneRepo.materializeReadablePath(localPath);
+      if (!ref.mounted || _cancelledTransfers.remove(id)) return true;
+      if (total > maxPcUploadBytes) {
+        throw StateError('PC supports files up to 16 GiB');
+      }
+      materialized = direct
+          ? (path: localPath, cleanup: () async {})
+          : await _phoneRepo.materializeReadablePath(localPath);
     } catch (e) {
       if (ref.mounted) {
         _updateTransfer(
@@ -1407,7 +1435,7 @@ class FilesViewModel extends Notifier<FilesState> {
     }
 
     try {
-      if (total <= 0) {
+      if (!direct && PhoneFileRepository.isContentUri(localPath)) {
         final actualLen = await _phoneRepo.fileLength(materialized.path);
         if (actualLen > 0) {
           total = actualLen;
@@ -1449,6 +1477,7 @@ class FilesViewModel extends Notifier<FilesState> {
           terminalState: terminalState,
         ),
       );
+      if (!ref.mounted || !state.transfers.any((t) => t.id == id)) return true;
       if (ok && state.breadcrumbs.length > 1) {
         unawaited(_loadPcDirectory(state.breadcrumbs));
       }
@@ -1493,6 +1522,7 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void _updateTransfer(
     String id, {
+    String? fileName,
     String? totalSize,
     int? totalBytes,
     double? progress,
@@ -1514,6 +1544,7 @@ class FilesViewModel extends Notifier<FilesState> {
     final updated = this.state.transfers
         .map((t) => t.id == id
             ? t.copyWith(
+                fileName: fileName,
                 totalSize: totalSize,
                 totalBytes: totalBytes,
                 progress: progress,

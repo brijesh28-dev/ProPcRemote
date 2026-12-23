@@ -38,6 +38,9 @@ class TransferCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isTransferring = transfer.state == TransferState.transferring;
+    final preparing = isTransferring && transfer.isUpload &&
+        transfer.progress == 0 && transfer.bytesPerSec == 0;
+    final unknown = isTransferring && transfer.isUpload && transfer.totalBytes <= 0;
     final isVerifying = transfer.state == TransferState.verifying;
     final isAwaiting = transfer.state == TransferState.awaitingApproval;
     final isPaused = transfer.state == TransferState.paused;
@@ -115,7 +118,11 @@ class TransferCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      isCompleted
+                      preparing
+                          ? 'Preparing file…'
+                          : unknown
+                              ? 'Sending · ${transfer.speed}'
+                              : isCompleted
                           ? 'Completed (${transfer.totalSize}) · ${transfer.speed}'
                           : (transfer.state == TransferState.declined
                               ? 'Declined (${transfer.totalSize})'
@@ -217,7 +224,7 @@ class TransferCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(2),
               child: LinearProgressIndicator(
-                value: transfer.progress.clamp(0.0, 1.0),
+                value: preparing || unknown || isVerifying ? null : transfer.progress.clamp(0.0, 1.0),
                 backgroundColor: p.borderStrong,
                 valueColor: AlwaysStoppedAnimation<Color>(accent),
                 minHeight: 4,
@@ -230,7 +237,9 @@ class TransferCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  !isCompleted && !isCancelled && !isAwaiting
+                  preparing || unknown
+                      ? (transfer.totalBytes > 0 ? transfer.totalSize : 'Reading from Android')
+                      : !isCompleted && !isCancelled && !isAwaiting
                       ? _transferredText()
                       : (transfer.isUpload
                           ? 'Upload to PC'

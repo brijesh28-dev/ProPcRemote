@@ -16,6 +16,7 @@ import 'package:remote_app/data/repositories/transfer_queue_service.dart';
 import 'package:remote_app/presentation/files/file_browser_screen.dart';
 import 'package:remote_app/presentation/files/files_viewmodel.dart';
 import 'package:remote_app/presentation/main_screen.dart';
+import 'package:remote_app/presentation/files/components/transfer_card.dart';
 
 class _FakeSharePublicDownloads implements PublicDownloadsPort {
   final Map<String, ({String name, int? reportedLength, Uint8List? bytes})> entries = {};
@@ -131,6 +132,36 @@ void main() {
     } catch (_) {}
   });
 
+  testWidgets('Preparing has no fake percent and switches to acknowledged progress', (tester) async {
+    const item = FileTransferItem(
+      id: 'pending',
+      fileName: 'movie.mp4',
+      totalSize: '1 GB',
+      totalBytes: 1073741824,
+      isUpload: true,
+      state: TransferState.transferring,
+    );
+    Future<void> render(FileTransferItem transfer) => tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: TransferCard(
+            transfer: transfer,
+            onPauseResume: () {},
+            onCancel: () {},
+          ),
+        ),
+      ),
+    );
+    await render(item);
+    expect(find.text('Preparing file…'), findsOneWidget);
+    final bar = find.byType(LinearProgressIndicator);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, isNull);
+    await render(item.copyWith(progress: 0.25, bytesPerSec: 1024));
+    expect(find.text('Preparing file…'), findsNothing);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, 0.25);
+  });
+
   testWidgets('MainScreen uploads >10 MB shared file immediately without confirmation dialog', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     final fakeNet = _FakeUploadNet();
@@ -172,7 +203,8 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.text('Upload Large File(s)?'), findsNothing);
     for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {
@@ -230,13 +262,15 @@ void main() {
 
     // PC connection comes online right after app foregrounds — starts immediately with no prompt.
     fakeNet.simulateConnected();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Upload Large File(s)?'), findsNothing);
     for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
     }
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     final container = ProviderScope.containerOf(tester.element(find.byType(MainScreen)));
     final tx = container.read(filesViewModelProvider).transfers;
@@ -293,7 +327,8 @@ void main() {
     await tester.tap(find.text('phone_movie.mp4'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Upload to PC Folder'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.text('Upload Large File(s)?'), findsNothing);
     for (var i = 0; i < 40 && fakeNet.putChunkCount == 0; i++) {

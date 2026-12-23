@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/services/android_upload.dart';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart' as fp;
 import 'package:flutter/material.dart';
@@ -74,6 +75,20 @@ class FileBrowserScreen extends ConsumerWidget {
   }
 
   Future<void> _pickAndUploadFile(BuildContext context, WidgetRef ref) async {
+    if (AndroidUpload.available) {
+      try {
+        final uri = await AndroidUpload.pick();
+        if (uri == null || !context.mounted) return;
+        final vm = ref.read(filesViewModelProvider.notifier);
+        vm.setTab(FilesTab.transfers);
+        await vm.uploadLocalFileToPc(uri, '');
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cannot open file: $e')));
+        }
+      }
+      return;
+    }
     final picked = await fp.FilePicker.pickFiles();
     if (picked.isEmpty) return;
 

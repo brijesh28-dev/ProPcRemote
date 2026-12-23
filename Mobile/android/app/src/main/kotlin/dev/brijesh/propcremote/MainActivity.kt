@@ -38,6 +38,59 @@ class MainActivity : FlutterFragmentActivity() {
         private const val COPY_BUFFER_BYTES = 256 * 1024
     }
 
+    private val uploads = java.util.concurrent.ConcurrentHashMap<String, Upload>()
+    private class Upload(val source: java.io.InputStream) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun read(count: Int): ByteArray {
+            require(count in 1..(2 * 1024 * 1024))
+            val bytes = ByteArray(count)
+            var offset = 0
+            while (offset < count) {
+                val n = source.read(bytes, offset, count - offset)
+                if (n < 0) break
+                check(n > 0)
+                offset += n
+            }
+            digest.update(bytes, 0, offset)
+            return if (offset == count) bytes else bytes.copyOf(offset)
+        }
+    }
+
+    private var pickerReply: MethodChannel.Result? = null
+    private val picker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        pickerReply?.success(uri?.toString())
+        pickerReply = null
+    }
+
+    private fun uploadTask(result: MethodChannel.Result, task: () -> Any?) {
+        ioExecutor.execute {
+            try {
+                val value = task()
+                runOnUiThread { result.success(value) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("UPLOAD_IO", e.message, null) }
+            }
+        }
+    }
+
+    // Legacy copies only. Never walk the download staging area or follow links.
+    private fun clearUploadCache(keep: List<String>? = null): Long {
+        var freed = 0L
+        fun remove(file: File) {
+            if (file.canonicalFile != file.absoluteFile || keep?.contains(file.path) == true) return
+            if (file.isDirectory) file.listFiles()?.forEach { remove(it) }
+            val size = if (file.isFile) file.length() else 0L
+            if (file.delete()) freed += size
+        }
+        cacheDir.listFiles()?.filter {
+            it.name.startsWith("propc_upload_") && it.isDirectory
+        }?.forEach { remove(it) }
+        if (keep != null) remove(File(cacheDir, "file_picker"))
+        return freed
+    }
+
     private val pendingShareQueue: ArrayDeque<Map<String, String>> = ArrayDeque()
 
     private data class PendingLegacyExport(
@@ -51,6 +104,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ioExecutor.execute { runCatching { clearUploadCache() } }
         captureShareIntent(intent)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
@@ -76,6 +130,50 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "pickUpload" -> {
+                        if (pickerReply != null) {
+                            result.error("BUSY", "Picker already open", null)
+                        } else {
+                            pickerReply = result
+                            try {
+                                picker.launch(arrayOf("*/*"))
+                            } catch (e: Exception) {
+                                pickerReply = null
+                                result.error("PICK", e.message, null)
+                            }
+                        }
+                    }
+                    "clearUploadCache" -> uploadTask(result) { clearUploadCache(call.argument<List<String>>("keep")) }
+                    "uploadName" -> uploadTask(result) {
+                        resolveDisplayName(Uri.parse(call.argument<String>("uri")!!))
+                    }
+                    "openUpload" -> uploadTask(result) {
+                        val uri = Uri.parse(call.argument<String>("uri")!!)
+                        require(uri.scheme == "content")
+                        val key = java.util.UUID.randomUUID().toString()
+                        val stream = checkNotNull(contentResolver.openInputStream(uri))
+                        synchronized(uploads) {
+                            if (ioExecutor.isShutdown) {
+                                stream.close()
+                                error("Activity closed")
+                            }
+                            uploads[key] = Upload(stream)
+                        }
+                        key
+                    }
+                    "readUpload" -> uploadTask(result) {
+                        val upload = checkNotNull(uploads[call.argument<String>("key")!!])
+                        upload.read(call.argument<Int>("count")!!)
+                    }
+                    "finishUpload" -> uploadTask(result) {
+                        val upload = checkNotNull(uploads[call.argument<String>("key")!!])
+                        check(upload.source.read() == -1) { "File grew during upload" }
+                        upload.digest.digest().joinToString("") { "%02x".format(it) }
+                    }
+                    "closeUpload" -> uploadTask(result) {
+                        uploads.remove(call.argument<String>("key")!!)?.source?.close()
+                        null
+                    }
                     "openFile" -> handleOpenFile(call.argument<String>("path"), result)
                     "exportToPublicDownloads" -> handleExportToPublicDownloads(
                         call.argument<String>("sourcePath"),
@@ -137,11 +235,12 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
             for (uri in uris) {
+                if (uri.scheme != "content") continue
                 pendingShareQueue.addLast(
                     mapOf(
                         "type" to "file",
                         "uri" to uri.toString(),
-                        "fileName" to resolveDisplayName(uri),
+                        "fileName" to "",
                     ),
                 )
             }
@@ -156,12 +255,12 @@ class MainActivity : FlutterFragmentActivity() {
         }) ?: intent.clipData?.let { clip ->
             if (clip.itemCount > 0) clip.getItemAt(0)?.uri else null
         }
-        if (streamUri != null) {
+        if (streamUri != null && streamUri.scheme == "content") {
             pendingShareQueue.addLast(
                 mapOf(
                     "type" to "file",
                     "uri" to streamUri.toString(),
-                    "fileName" to resolveDisplayName(streamUri),
+                    "fileName" to "",
                 ),
             )
             return
@@ -173,7 +272,11 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        ioExecutor.shutdown()
+        synchronized(uploads) {
+            ioExecutor.shutdown()
+            uploads.values.forEach { runCatching { it.source.close() } }
+            uploads.clear()
+        }
         super.onDestroy()
     }
 

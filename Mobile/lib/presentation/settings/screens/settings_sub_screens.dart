@@ -1,3 +1,5 @@
+import '../../../core/services/android_upload.dart';
+import '../../files/files_viewmodel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/app_providers.dart';
@@ -448,6 +450,27 @@ class FileTransferSettingsScreen extends ConsumerWidget {
                 value: state.autoResumeTransfers,
                 onChanged: vm.toggleAutoResumeTransfers,
               ),
+              if (AndroidUpload.available)
+                SettingsRow.navigation(
+                  icon: Icons.cleaning_services_outlined,
+                  title: 'Clear upload cache',
+                  description: 'Remove old temporary copies and keep queued files',
+                  onTap: () async {
+                    String message;
+                    try {
+                      final keep = ref.read(filesViewModelProvider).transfers
+                          .where((t) => t.isUpload && t.state != TransferState.completed)
+                          .map((t) => t.sourcePath).whereType<String>().toList();
+                      final bytes = await AndroidUpload.clearCache(keep);
+                      message = 'Freed ${(bytes / 1048576).toStringAsFixed(1)} MB';
+                    } catch (_) {
+                      message = 'Could not clear upload cache';
+                    }
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+                    }
+                  },
+                ),
             ],
           ),
         ],
