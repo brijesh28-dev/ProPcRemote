@@ -66,6 +66,7 @@ namespace ProPcRemote
             // Always launch the main companion app directly (installation is handled by Inno Setup)
             bool minimized = args.Contains("--minimized");
             var main = new MainWindow();
+            SessionEnding += (_, _) => main.RequestRealClose();
             _showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                 _showWindowEvent,
                 (_, _) => Dispatcher.BeginInvoke(() => main.ShowWindow()),

@@ -32,7 +32,7 @@ LZMAUseSeparateProcess=yes
 ; 64-bit install mode (matches win-x64 publish) & clean upgrades
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 
 ; Installer appearance
@@ -90,12 +90,52 @@ Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""ProPcRemote
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName} now"; \
   Flags: nowait postinstall skipifsilent shellexec
 
+[UninstallDelete]
+; Remove leftover application files and install directory (e.g. any runtime artifacts)
+Type: filesandordirs; Name: "{app}"
+
 [UninstallRun]
-; Clean up firewall rules on uninstall
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""ProPcRemote-UDP"""; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""ProPcRemote-TCP"""; Flags: runhidden
+; Clean up firewall rules on uninstall (wait until completed; RunOnceId prevents Inno warnings)
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""ProPcRemote-UDP"""; \
+  Flags: runhidden waituntilterminated; RunOnceId: "DelFirewallUDP"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""ProPcRemote-TCP"""; \
+  Flags: runhidden waituntilterminated; RunOnceId: "DelFirewallTCP"
 
 [Code]
+procedure StopRunningApp();
+var
+  ResultCode: Integer;
+begin
+  // Terminate any running ProPcRemote instances (including hidden tray instances that ignore WM_CLOSE)
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningApp();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep = usUninstall then begin
+    // Stop running app after user confirms uninstall, BEFORE files are deleted
+    StopRunningApp();
+  end
+  else if CurUninstallStep = usPostUninstall then begin
+    DataDir := ExpandConstant('{localappdata}\ProPcRemote');
+    if (not UninstallSilent) and DirExists(DataDir) then begin
+      if MsgBox('Do you also want to delete saved settings, paired devices, and logs?' + #13#10 + DataDir,
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+        DelTree(DataDir, True, True, True);
+      end;
+    end;
+  end;
+end;
+
 // Custom wizard page: show the PC's IP address so user knows how to connect
 procedure CurPageChanged(CurPageID: Integer);
 begin

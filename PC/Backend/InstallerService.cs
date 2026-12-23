@@ -173,15 +173,24 @@ namespace ProPcRemote.Backend
             onStatus("Removing startup entry…");
             SetStartWithWindows(null, enable: false);
 
-            // Remove uninstall registry entries
+            // Remove uninstall registry entries (both 64-bit and 32-bit views)
             onStatus("Removing registry entries…");
-            try { Registry.LocalMachine.DeleteSubKey(UninstallRegKey, throwOnMissingSubKey: false); }
-            catch { }
-            try { Registry.LocalMachine.DeleteSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\ProPcRemote", throwOnMissingSubKey: false); }
-            catch { }
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                try
+                {
+                    using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+                    hklm.DeleteSubKey(UninstallRegKey, throwOnMissingSubKey: false);
+                }
+                catch { }
+            }
+
+            // Stop any other running ProPcRemote instances before removing files
+            onStatus("Stopping running instances…");
+            StopOtherInstances();
 
             // Schedule self-delete via batch script (can't delete running exe directly)
-            if (installPath != null)
+            if (IsSafeInstallDir(installPath))
             {
                 onStatus("Scheduling file removal…");
                 ScheduleSelfDelete(installPath);
@@ -363,19 +372,77 @@ namespace ProPcRemote.Backend
         // Self-delete on uninstall
         // ─────────────────────────────────────────────────────────────────
 
+        internal static bool IsSafeInstallDir(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                string trimmed = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string? root = Path.GetPathRoot(trimmed)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(trimmed, root, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                string folderName = Path.GetFileName(trimmed);
+                return string.Equals(folderName, AppName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(folderName, "ProPcRemote", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static string BuildSelfDeleteScript(int pid, string installPath)
+        {
+            string cleanPath = installPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return
+                "@echo off\r\n" +
+                ":wait\r\n" +
+                $"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n" +
+                "if not ERRORLEVEL 1 (\r\n" +
+                "  ping -n 2 127.0.0.1 >NUL\r\n" +
+                "  goto wait\r\n" +
+                ")\r\n" +
+                $"taskkill /F /T /IM {ExeName} >NUL 2>&1\r\n" +
+                "set tries=0\r\n" +
+                ":retry\r\n" +
+                $"if not exist \"{cleanPath}\" goto done\r\n" +
+                $"rd /s /q \"{cleanPath}\" >NUL 2>&1\r\n" +
+                $"if not exist \"{cleanPath}\" goto done\r\n" +
+                "set /a tries+=1\r\n" +
+                "if %tries% GEQ 15 goto done\r\n" +
+                "ping -n 2 127.0.0.1 >NUL\r\n" +
+                "goto retry\r\n" +
+                ":done\r\n" +
+                "del \"%~f0\"\r\n";
+        }
+
+        private static void StopOtherInstances()
+        {
+            int selfPid = Process.GetCurrentProcess().Id;
+            string procName = Path.GetFileNameWithoutExtension(ExeName);
+            foreach (var proc in Process.GetProcessesByName(procName))
+            {
+                try
+                {
+                    if (proc.Id == selfPid) continue;
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(3000);
+                }
+                catch { }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+
         private static void ScheduleSelfDelete(string installPath)
         {
             // Write a batch file to temp, run it after this process exits
             string bat = Path.Combine(Path.GetTempPath(), "ProPcRemote_uninstall.bat");
             int pid = Process.GetCurrentProcess().Id;
-
-            string script =
-                $"@echo off\r\n" +
-                $":wait\r\n" +
-                $"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n" +
-                $"if not ERRORLEVEL 1 (timeout /T 1 /NOBREAK >NUL & goto wait)\r\n" +
-                $"rd /s /q \"{installPath}\"\r\n" +
-                $"del \"%~f0\"\r\n";
+            string script = BuildSelfDeleteScript(pid, installPath);
 
             File.WriteAllText(bat, script);
 

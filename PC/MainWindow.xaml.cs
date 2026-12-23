@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -112,7 +113,11 @@ namespace ProPcRemote
             _pinCountdownTimer.Start();
 
             Loaded += async (_, _) => await PollLocalTelemetryAsync();
-            SourceInitialized += (_, _) => WindowTitleBarTheme.Apply(this, ThemeManager.CurrentTheme);
+            SourceInitialized += (_, _) =>
+            {
+                WindowTitleBarTheme.Apply(this, ThemeManager.CurrentTheme);
+                HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+            };
 
             if (Environment.GetCommandLineArgs().Contains("--minimized"))
             {
@@ -809,6 +814,30 @@ namespace ProPcRemote
             WindowState = WindowState.Normal;
             Activate();
             _ = PollLocalTelemetryAsync();
+        }
+
+        internal void RequestRealClose()
+        {
+            _realClose = true;
+            Close();
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_QUERYENDSESSION = 0x0011;
+            const int WM_ENDSESSION = 0x0016;
+
+            if (msg == WM_QUERYENDSESSION)
+            {
+                handled = true;
+                return new IntPtr(1);
+            }
+            if (msg == WM_ENDSESSION && wParam != IntPtr.Zero)
+            {
+                _realClose = true;
+                System.Windows.Application.Current.Shutdown();
+            }
+            return IntPtr.Zero;
         }
 
         private void Window_Closing(object s, System.ComponentModel.CancelEventArgs e)
