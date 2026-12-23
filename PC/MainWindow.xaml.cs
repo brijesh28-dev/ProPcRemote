@@ -803,7 +803,7 @@ namespace ProPcRemote
             return (Icon)System.Drawing.SystemIcons.Application.Clone();
         }
 
-        private void ShowWindow()
+        internal void ShowWindow()
         {
             Show();
             WindowState = WindowState.Normal;

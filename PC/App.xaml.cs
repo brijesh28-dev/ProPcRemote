@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using ProPcRemote.Backend;
 
@@ -11,6 +12,13 @@ namespace ProPcRemote
 {
     public partial class App : WpfApplication
     {
+        private const string SingleInstanceMutexName = @"Local\ProPcRemote_SingleInstance";
+        private const string ShowWindowEventName = @"Local\ProPcRemote_ShowWindow";
+
+        private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _showWindowEvent;
+        private RegisteredWaitHandle? _showWindowWaitHandle;
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
@@ -32,15 +40,57 @@ namespace ProPcRemote
                 return;
             }
 
+            // ── Single-instance guard ───────────────────────────────────
+            // Prevent a second instance from failing to bind TCP 45556 while showing
+            // a mismatched PIN/QR secret from its own in-memory PairingService.
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
+            if (!createdNew)
+            {
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting(ShowWindowEventName);
+                    existingEvent.Set();
+                }
+                catch { }
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+                Shutdown();
+                return;
+            }
+
+            _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
+
             // Always initialize saved isometric theme before creating windows
             ThemeManager.Initialize();
 
             // Always launch the main companion app directly (installation is handled by Inno Setup)
             bool minimized = args.Contains("--minimized");
             var main = new MainWindow();
+            _showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                _showWindowEvent,
+                (_, _) => Dispatcher.BeginInvoke(() => main.ShowWindow()),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+
             if (!minimized)
                 main.Show();
             // If --minimized: MainWindow constructor handles hiding to tray
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            _showWindowWaitHandle?.Unregister(null);
+            _showWindowWaitHandle = null;
+            _showWindowEvent?.Dispose();
+            _showWindowEvent = null;
+            if (_singleInstanceMutex != null)
+            {
+                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+            }
+            base.OnExit(e);
         }
 
         // ─────────────────────────────────────────────────────────────────
