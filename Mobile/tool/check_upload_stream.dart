@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import '../lib/data/repositories/upload_stream.dart';
+import 'package:remote_app/data/repositories/upload_stream.dart';
 
 Future<void> main() async {
   for (final size in [0, 1, 8, 9, 33, 128]) {

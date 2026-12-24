@@ -1,5 +1,5 @@
 import 'dart:io';
-import '../lib/data/repositories/partial_cleanup.dart';
+import 'package:remote_app/data/repositories/partial_cleanup.dart';
 
 Future<void> main() async {
   final root = await Directory.systemTemp.createTemp('transfer-test');
