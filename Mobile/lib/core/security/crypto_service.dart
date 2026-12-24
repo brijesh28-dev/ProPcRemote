@@ -3,6 +3,10 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
+typedef BulkPacketCipher = Future<Uint8List> Function(
+  bool encrypt, Uint8List key, Uint8List nonce, Uint8List aad, Uint8List data,
+);
+
 /// Protocol v2 CryptoService:
 /// - Persistent X25519 identity keypair + fresh per-session ephemeral X25519 keypair
 /// - HKDF-SHA256 directional AES-256-GCM keys (kM2P, kP2M) + HMAC-SHA256 authMacKey
@@ -10,6 +14,14 @@ import 'package:cryptography/cryptography.dart';
 /// - Hybrid 12-byte nonce ([4B random session salt][8B big-endian seq]) + AAD binding
 /// - Packet layout: [nonce 12B][mac/tag 16B][ciphertext NB]
 class CryptoService {
+  // Only large packets cross the platform channel. Handshake and controls
+  // continue to use the low-overhead Dart path.
+  final BulkPacketCipher? _bulkCipher;
+
+  CryptoService({BulkPacketCipher? bulkCipher}) : _bulkCipher = bulkCipher;
+
+  static const _bulkThreshold = 64 * 1024;
+
   static final List<int> _hkdfInfo = utf8.encode('ProPcRemote-v2');
   static final List<int> _hkdfInfoV3 = utf8.encode('ProPcRemote-v3');
 
@@ -245,6 +257,20 @@ class CryptoService {
     final dir = _isServer ? 'P2M' : 'M2P';
     final aad = utf8.encode('v2|$dir|$seq');
 
+    final bulk = _bulkCipher;
+    if (bulk != null && plaintext.length >= _bulkThreshold) {
+      final sessionKey = _txKey!;
+      final result = await bulk(
+        true,
+        Uint8List.fromList(await sessionKey.extractBytes()),
+        nonce,
+        aad,
+        plaintext is Uint8List ? plaintext : Uint8List.fromList(plaintext),
+      );
+      if (!identical(sessionKey, _txKey)) throw StateError('Session changed');
+      return result;
+    }
+
     final box = await _aesGcm.encrypt(
       plaintext,
       secretKey: _txKey!,
@@ -273,6 +299,20 @@ class CryptoService {
 
     final dir = _isServer ? 'M2P' : 'P2M';
     final aad = utf8.encode('v2|$dir|$seq');
+    final bulk = _bulkCipher;
+    if (bulk != null && payload.length >= _bulkThreshold) {
+      final sessionKey = _rxKey!;
+      final result = await bulk(
+        false,
+        Uint8List.fromList(await sessionKey.extractBytes()),
+        nonce,
+        aad,
+        payload is Uint8List ? payload : Uint8List.fromList(payload),
+      );
+      if (!identical(sessionKey, _rxKey)) throw StateError('Session changed');
+      return result;
+    }
+
     final macBytes = payload.sublist(12, 28);
     final ciphertext = payload.sublist(28);
 

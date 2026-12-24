@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,13 +12,17 @@ import '../../data/transport/wol_service.dart';
 import '../models/protocol_models.dart';
 import '../protocol/remote_result.dart';
 import '../providers/app_providers.dart';
+import '../security/crypto_service.dart';
+import 'android_bulk_cipher.dart';
 
 export '../models/protocol_models.dart';
 
 /// Thin Riverpod connection orchestrator delegating UDP discovery, TCP binary/text framing,
 /// cryptography, and Protocol v2 handshake mechanics to focused data/transport modules.
 class NetworkService extends Notifier<NetworkState> {
-  final RemoteSocketTransport _transport = RemoteSocketTransport();
+  final RemoteSocketTransport _transport = RemoteSocketTransport(
+    crypto: CryptoService(bulkCipher: Platform.isAndroid ? androidBulkCipher : null),
+  );
   final UdpDiscoveryClient _discovery = UdpDiscoveryClient(discoveryPort: 45555);
 
   Timer? _heartbeatTimer;
@@ -86,14 +91,35 @@ class NetworkService extends Notifier<NetworkState> {
     return const NetworkState();
   }
 
+  Timer? _packetTimer;
+  int _pendingTx = 0;
+  int _pendingRx = 0;
+
+  // Publish counters at most four times a second. Keep heartbeat timing live.
+  void _scheduleCounters() {
+    _packetTimer ??= Timer(const Duration(milliseconds: 250), () {
+      _packetTimer = null;
+      if (!ref.mounted) return;
+      final tx = _pendingTx;
+      final rx = _pendingRx;
+      _pendingTx = _pendingRx = 0;
+      state = state.copyWith(
+        txPacketCount: state.txPacketCount + tx,
+        rxPacketCount: state.rxPacketCount + rx,
+      );
+    });
+  }
+
   void _wireTransportCallbacks() {
-    _transport.onTxPacket = (_) {
-      state = state.copyWith(txPacketCount: state.txPacketCount + 1);
+    _transport.onTxPacket = (count) {
+      _pendingTx += count;
+      _scheduleCounters();
     };
     _transport.onRxPacket = () {
       _lastRxAt = ref.read(clockProvider).now();
       _pingsSinceLastRx = 0;
-      state = state.copyWith(rxPacketCount: state.rxPacketCount + 1);
+      _pendingRx++;
+      _scheduleCounters();
     };
     _transport.onLog = _log;
     _transport.onDisconnected = () => _handleDisconnect(_connectionEpoch);
@@ -101,6 +127,10 @@ class NetworkService extends Notifier<NetworkState> {
   }
 
   void _disposeResources() {
+    _transport.onTxPacket = null;
+    _transport.onRxPacket = null;
+    _packetTimer?.cancel();
+    _packetTimer = null;
     _connectionEpoch++;
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();

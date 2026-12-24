@@ -319,6 +319,19 @@ class TransferQueueService {
         }
       }
 
+      final stagedFile = partFile;
+      Future<bool> discardIfCancelled() async {
+        if (!await waitWhilePausedOrCheckCancelled(transferId)) return false;
+        if (await stagedFile.exists()) await stagedFile.delete();
+        onProgress(speed: 'Cancelled', bytesPerSec: 0,
+            clearPartialPath: true, terminalState: 'cancelled');
+        if (offerId != null) {
+          unawaited(sendQuery('FILE:TRANSFER_ACK:$offerId|CANCELLED|0|0|0'));
+        }
+        return true;
+      }
+
+      if (await discardIfCancelled()) return null;
       var verified = false;
       final expectedHex = (expectedSha256 != null && expectedSha256.length == 64)
           ? expectedSha256.toLowerCase()
@@ -347,6 +360,7 @@ class TransferQueueService {
       }
 
       final finalOut = await phoneRepo.uniqueFileInDir(dir, fileName);
+      if (await discardIfCancelled()) return null;
       await partFile.rename(finalOut.path);
       final exported = await phoneRepo.exportDownloadedFile(finalOut, fileName);
 
@@ -494,6 +508,11 @@ class TransferQueueService {
       } finally {
         await reader?.close();
         await file?.close();
+      }
+      if (await waitWhilePausedOrCheckCancelled(transferId)) {
+        onProgress(speed: 'Cancelled', bytesPerSec: 0, terminalState: 'cancelled');
+        unawaited(sendQuery('FILE:ABORT:$destPath'));
+        return false;
       }
       if (localShaHex == null || localShaHex.length != 64) {
         onProgress(

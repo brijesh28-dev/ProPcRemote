@@ -56,10 +56,19 @@ class RemoteSocketTransport {
     } catch (_) {}
     _socket = sock;
 
-    sock.listen(
-      _onData,
-      onError: (_) => _handleDisconnectInternal(),
-      onDone: _handleDisconnectInternal,
+    // A small control packet must never overtake a pending native decrypt.
+    // Pause input until this batch is authenticated, including across awaits.
+    void disconnected() {
+      if (identical(sock, _socket)) _handleDisconnectInternal();
+    }
+    late final StreamSubscription<Uint8List> subscription;
+    subscription = sock.listen(
+      (data) {
+        if (!identical(sock, _socket)) return;
+        subscription.pause(_processChunkAsync(sock, data));
+      },
+      onError: (_) => disconnected(),
+      onDone: disconnected,
       cancelOnError: true,
     );
     return true;
@@ -85,12 +94,14 @@ class RemoteSocketTransport {
 
   Future<void> _enqueueTx(Future<void> Function() task, {required bool priority}) {
     final done = Completer<void>();
+    final owner = _socket;
     Future<void> wrapped() async {
       try {
         await task();
         if (!done.isCompleted) done.complete();
       } catch (e) {
         if (!done.isCompleted) done.complete();
+        if (!identical(owner, _socket)) return;
         onLog?.call('Encrypted send error: $e');
         _handleDisconnectInternal();
       }
@@ -262,18 +273,18 @@ class RemoteSocketTransport {
     }
   }
 
-  void _onData(Uint8List data) {
-    unawaited(_processChunkAsync(data));
-  }
-
-  Future<void> _processChunkAsync(Uint8List data) async {
+  Future<void> _processChunkAsync(Socket source, Uint8List data) async {
     try {
       final frames = _mux.addBytes(data);
       for (final f in frames) {
+        if (!identical(source, _socket)) return;
         if (f.isBinary) {
           final plain = await crypto.decryptAndValidateSeq(f.sequence!, f.binaryAeadPayload!);
+          if (!identical(source, _socket)) return;
           onRxPacket?.call();
-          final inner = BinaryFrameCodec.decodeInnerPayload(Uint8List.fromList(plain));
+          final inner = BinaryFrameCodec.decodeInnerPayload(
+            plain is Uint8List ? plain : Uint8List.fromList(plain),
+          );
           final pending = _pendingBinaryQueries.remove(inner.reqId);
           if (pending != null && !pending.isCompleted) {
             if (inner.opcode == BinaryOpcode.errorResponse) {
@@ -296,6 +307,7 @@ class RemoteSocketTransport {
           if (seq == null) continue;
           final encrypted = base64Decode(line.substring(secondColon + 1));
           final plainBytes = await crypto.decryptAndValidateSeq(seq, encrypted);
+          if (!identical(source, _socket)) return;
           onRxPacket?.call();
           line = utf8.decode(plainBytes);
           if (!_handshakeComplete &&
@@ -309,6 +321,7 @@ class RemoteSocketTransport {
         await onTextLine?.call(line);
       }
     } catch (e) {
+      if (!identical(source, _socket)) return;
       onLog?.call('Transport frame/decrypt error: $e');
       _handleDisconnectInternal();
     }

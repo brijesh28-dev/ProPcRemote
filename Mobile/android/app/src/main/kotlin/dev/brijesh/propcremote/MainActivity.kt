@@ -68,9 +68,9 @@ class MainActivity : FlutterFragmentActivity() {
         ioExecutor.execute {
             try {
                 val value = task()
-                runOnUiThread { result.success(value) }
+                result.success(value)
             } catch (e: Exception) {
-                runOnUiThread { result.error("UPLOAD_IO", e.message, null) }
+                result.error("UPLOAD_IO", e.message, null)
             }
         }
     }
@@ -105,6 +105,29 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ioExecutor.execute { runCatching { clearUploadCache() } }
+        // Decode requests and encode replies away from the platform UI thread.
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "com.propc.remote/bulk",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            if (call.method != "encrypt" && call.method != "decrypt") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val key = checkNotNull(call.argument<ByteArray>("key"))
+            try {
+                result.success(BulkCipher.apply(
+                    call.method == "encrypt", key,
+                    checkNotNull(call.argument<ByteArray>("nonce")),
+                    checkNotNull(call.argument<ByteArray>("aad")),
+                    checkNotNull(call.argument<ByteArray>("data"))
+                ))
+            } catch (_: java.security.GeneralSecurityException) {
+                result.error("BULK_CIPHER", "Packet processing failed", null)
+            } finally {
+                key.fill(0)
+            }
+        }
         captureShareIntent(intent)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL_NAME)
             .setMethodCallHandler { call, result ->

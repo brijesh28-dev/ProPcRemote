@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart' as crypto_pkg;
 import 'package:path_provider/path_provider.dart';
 import '../../core/services/public_downloads_port.dart';
+import 'partial_cleanup.dart';
 
 class PhoneSavedFileDto {
   final String name;
@@ -156,6 +157,14 @@ class PhoneFileRepository {
     return base;
   }
 
+  Future<void> discardPartial(String path, String id) async {
+    try {
+      await removeTransferPartial(await resolveDownloadsDir(), path, id);
+    } catch (_) {
+      // An active worker may already have closed and deleted its staging file.
+    }
+  }
+
   /// Creates a unique per-transfer staging path so simultaneous downloads of the same
   /// basename never collide on the same `.propc.part` file.
   Future<File> reserveStagingFile(Directory dir, String fileName, String transferId) async {
@@ -299,12 +308,15 @@ class PhoneFileRepository {
     }
     final tmpDir = await Directory.systemTemp.createTemp('propc_upload_');
     final tmpPath = '${tmpDir.path}/payload.bin';
-    final ok = await port.copyToTempFile(uri: path, tempPath: tmpPath);
-    if (!ok) {
+    try {
+      if (!await port.copyToTempFile(uri: path, tempPath: tmpPath)) {
+        throw FileSystemException('Could not read content URI', path);
+      }
+    } catch (_) {
       try {
         await tmpDir.delete(recursive: true);
       } catch (_) {}
-      throw FileSystemException('Could not read content URI', path);
+      rethrow;
     }
     return (
       path: tmpPath,

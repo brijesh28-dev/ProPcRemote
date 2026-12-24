@@ -420,7 +420,6 @@ class FilesViewModel extends Notifier<FilesState> {
   TransferQueueService get _transferEngine =>
       _transferEngineInstance ??= TransferQueueService(phoneRepo: _phoneRepo);
 
-  final Set<String> _cancelledTransfers = {};
   final Set<String> _pausedTransfers = {};
   final Map<String, IncomingFileOffer> _pendingOffers = {};
   final Map<String, int> _lastProgressEmitMs = {};
@@ -536,7 +535,8 @@ class FilesViewModel extends Notifier<FilesState> {
           unawaited(_autoResumeInterruptedTransfers());
         }
       }
-      if (next.telemetry != null && next.telemetry!.drives.isNotEmpty) {
+      if (!identical(prev?.telemetry, next.telemetry) &&
+          next.telemetry != null && next.telemetry!.drives.isNotEmpty) {
         final newDrives = next.telemetry!.drives
             .map((d) => DriveVolume(
                   d.letter,
@@ -1150,11 +1150,25 @@ class FilesViewModel extends Notifier<FilesState> {
     }
   }
 
+  // All workers must observe cancellation, even after another worker exits.
+  bool _isCancelled(String id) =>
+      !ref.mounted || !state.transfers.any((item) => item.id == id);
+
+  void _cleanUploadCache() {
+    if (!AndroidUpload.available || !ref.mounted) return;
+    final keep = state.transfers
+        .where((item) => item.isUpload && item.state != TransferState.completed)
+        .map((item) => item.sourcePath)
+        .whereType<String>()
+        .toList();
+    unawaited(AndroidUpload.clearCache(keep).then<void>((_) {}, onError: (_) {}));
+  }
+
   Future<bool> _waitWhilePausedOrCheckCancelled(String id) async {
-    if (_cancelledTransfers.remove(id)) return true;
+    if (_isCancelled(id)) return true;
     while (_pausedTransfers.contains(id)) {
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (_cancelledTransfers.remove(id)) return true;
+      if (_isCancelled(id)) return true;
     }
     return false;
   }
@@ -1173,7 +1187,7 @@ class FilesViewModel extends Notifier<FilesState> {
     String? errorMessage,
     String? terminalState,
   }) {
-    if (!ref.mounted) return;
+    if (_isCancelled(id)) return;
     TransferState? nextState;
     String? resolvedSpeed = speed;
     if (terminalState != null) {
@@ -1363,7 +1377,7 @@ class FilesViewModel extends Notifier<FilesState> {
     if (direct && (fileName.isEmpty || fileName == 'Shared file')) {
       try {
         fileName = await AndroidUpload.name(localPath);
-        if (!ref.mounted || _cancelledTransfers.remove(id)) return true;
+        if (_isCancelled(id)) return true;
         _updateTransfer(id, fileName: fileName);
       } catch (_) {
         if (ref.mounted) {
@@ -1414,7 +1428,7 @@ class FilesViewModel extends Notifier<FilesState> {
       if (total > 0 && ref.mounted) {
         _updateTransfer(id, totalBytes: total, totalSize: formatBytes(total));
       }
-      if (!ref.mounted || _cancelledTransfers.remove(id)) return true;
+      if (_isCancelled(id)) return true;
       if (total > maxPcUploadBytes) {
         throw StateError('PC supports files up to 16 GiB');
       }
@@ -1484,6 +1498,10 @@ class FilesViewModel extends Notifier<FilesState> {
       return ok;
     } finally {
       await materialized.cleanup();
+      if (ref.mounted && (_isCancelled(id) ||
+          state.transfers.any((t) => t.id == id && t.state == TransferState.completed))) {
+        _cleanUploadCache();
+      }
     }
   }
 
@@ -1505,9 +1523,15 @@ class FilesViewModel extends Notifier<FilesState> {
 
   void cancelTransfer(String id) {
     _pausedTransfers.remove(id);
+    _lastProgressEmitMs.remove(id);
     _pendingOffers.remove(id);
-    _cancelledTransfers.add(id);
+    final item = state.transfers.where((t) => t.id == id).firstOrNull;
     _removeTransfer(id);
+    if (item?.isUpload == true) {
+      _cleanUploadCache();
+    } else if (item?.partialPath != null) {
+      unawaited(_phoneRepo.discardPartial(item!.partialPath!, id));
+    }
     _persistResumableTransfers();
   }
 
