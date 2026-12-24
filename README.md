@@ -2,9 +2,12 @@
 
 <a href="https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4"><img src="docs/assets/hero-banner.png" alt="Pro PC Remote — Protocol v3 Encrypted PC & Mobile Companion" width="100%" /></a>
 
-[▶ Watch the Pro PC Remote launch video · 30 seconds](https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4)
-
 <br/>
+
+<a href="https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4"><img src="https://img.shields.io/badge/%E2%96%B6%20WATCH%20LAUNCH%20VIDEO-30s%20PRODUCT%20DEMO-EF4444?style=for-the-badge&logoColor=white" alt="Watch the 30-second Pro PC Remote Launch Video" /></a>&nbsp;
+<a href="https://github.com/brijesh28-dev/ProPcRemote/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD%20LATEST-v1.0.1-22C55E?style=for-the-badge&logo=github&logoColor=white" alt="Download Pro PC Remote v1.0.1" /></a>
+
+<br/><br/>
 
 [![CI](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml/badge.svg)](https://github.com/brijesh28-dev/ProPcRemote/actions/workflows/ci.yml)
 [![Release v1.0.1](https://img.shields.io/badge/Release-v1.0.1-22C55E?style=flat-square&logo=github)](https://github.com/brijesh28-dev/ProPcRemote/releases/tag/v1.0.1)
@@ -22,6 +25,9 @@
 </div>
 
 ---
+
+> [!TIP]
+> **New here? Start with the 30-second launch video:** [▶ Watch `ProPcRemote_launch.mp4` (30s demo)](https://github.com/brijesh28-dev/ProPcRemote/raw/refs/heads/main/docs/assets/ProPcRemote_launch.mp4) — shows live pairing, trackpad control, and encrypted file transfer between Windows and Android.
 
 ## Visual Overview
 
